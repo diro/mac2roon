@@ -48,6 +48,8 @@ const V = {
   format: 0, // index into cfg.formats
   formatProven: false, // that format has played for a while on this Core
   playTimer: null, // no "Playing" from Roon in time
+  lastSkip: 0, // when next/previous was last handled
+  buttons: "", // last logged state of Roon's buttons
   tapWaiting: false, // the tap is waiting for the user to allow recording
   gaveUpOn: undefined, // track id playing when restarts ran out
   sessionGen: 0, // like playGen, for begin_session callbacks
@@ -305,17 +307,7 @@ async function startStreaming() {
       if (msg === "SessionBegan") {
         V.sessionId = body.session_id;
         V.streaming = true;
-        // Enable prev/next buttons. NOTE: the published example disables these,
-        // so the exact INBOUND message names for next/prev aren't documented.
-        // We enable them and log every inbound message (see play cb) to confirm
-        // the names against your Core on first use.
-        svcAudioInput.update_transport_controls(
-          {
-            session_id: V.sessionId,
-            controls: { is_previous_allowed: true, is_next_allowed: true },
-          },
-          () => {}
-        );
+        enableSkipButtons();
 
         // Start the continuous stream once; track changes use update_track_info.
         startPlay(np);
@@ -326,9 +318,52 @@ async function startStreaming() {
         V.streaming = false;
         V.sessionId = null;
         status("Ready");
+      } else {
+        onButton("session", msg, body);
       }
     }
   );
+}
+
+function enableSkipButtons() {
+  svcAudioInput.update_transport_controls(
+    {
+      session_id: V.sessionId,
+      controls: { is_previous_allowed: true, is_next_allowed: true },
+    },
+    (m, b) => {
+      const name = m?.name ?? m;
+      if (name !== "Success") log.warn(`Roon refused the skip buttons: ${name}`, JSON.stringify(b ?? ""));
+    }
+  );
+}
+
+// Next/previous pressed in Roon or on the player. Roon doesn't document the
+// message, nor whether it belongs to the session or to play(), so accept both and
+// log what we don't recognise.
+async function onButton(from, message, body) {
+  const name = message?.name ?? message;
+  const text = `${name} ${JSON.stringify(body ?? "")}`;
+  const button = /next|forward/i.test(text) ? "next" : /prev|back/i.test(text) ? "previous" : null;
+  if (!button) {
+    log.warn(`unknown ${from} message from Roon: ${text}`);
+    return;
+  }
+  if (Date.now() - V.lastSkip < 300) return; // the same press, reported twice
+  V.lastSkip = Date.now();
+  log.info(`${button} pressed (${from} message: ${text})`);
+  await music[button]();
+  await evaluate(); // show the new title without waiting for the next poll
+}
+
+// Say so when Roon changes which buttons it offers while we play.
+function logButtons() {
+  const z = V.currentZone && V.zones?.[V.currentZone.zone_id];
+  if (!z || !V.streaming) return;
+  const now = `next=${z.is_next_allowed} previous=${z.is_previous_allowed} pause=${z.is_pause_allowed}`;
+  if (now === V.buttons) return;
+  V.buttons = now;
+  log.info(`buttons Roon offers: ${now}`);
 }
 
 function onPlayMessage(m, b, gen) {
@@ -342,6 +377,7 @@ function onPlayMessage(m, b, gen) {
       clearTimeout(V.playTimer);
       clearTimeout(V.stableTimer);
       V.stableTimer = setTimeout(streamStable, 30000);
+      enableSkipButtons(); // again: starting a track may have reset them
       status("Playing…");
       if (V.roonPaused) {
         V.roonPaused = false;
@@ -377,15 +413,7 @@ function onPlayMessage(m, b, gen) {
     case "Cleared":
       break; // track/queue cleared — informational
     default:
-      // Most likely the prev/next button presses we enabled. Log loudly so the
-      // real message names can be confirmed, and take a best-effort guess.
-      log.warn(
-        `UNHANDLED audioinput message — please report the exact name: name=${JSON.stringify(
-          name
-        )} body=${JSON.stringify(b)}`
-      );
-      if (/next/i.test(String(name))) music.next();
-      else if (/prev/i.test(String(name))) music.previous();
+      if (name && !stale) onButton("play", name, b);
       break;
   }
 }
@@ -633,6 +661,7 @@ export async function initRoon() {
           if (msg.zones_changed) msg.zones_changed.forEach((z) => (V.zones[z.zone_id] = z));
         }
         resolveZone();
+        logButtons();
       });
 
       resolveZone();
