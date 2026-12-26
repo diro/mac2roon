@@ -46,28 +46,33 @@ if application "Music" is running then
   tell application "Music"
     set ps to (player state as text)
     if ps is "stopped" then return "stopped" & d & d & d & d & d & "0"
+    -- One snapshot, or a change of track half-way mixes two songs. If this fails,
+    -- the reads below fall back to empty.
     try
-      set nm to (name of current track) as text
+      set t to current track
+    end try
+    try
+      set nm to (name of t) as text
     on error
       set nm to ""
     end try
     try
-      set ar to (artist of current track) as text
+      set ar to (artist of t) as text
     on error
       set ar to ""
     end try
     try
-      set al to (album of current track) as text
+      set al to (album of t) as text
     on error
       set al to ""
     end try
     try
-      set pid to (persistent ID of current track) as text
+      set pid to (persistent ID of t) as text
     on error
       set pid to ""
     end try
     try
-      set dur to (duration of current track) as text
+      set dur to (duration of t) as text
     on error
       set dur to "0"
     end try

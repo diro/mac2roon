@@ -397,6 +397,7 @@ function onPlayMessage(m, b, gen) {
   // track on the same continuous stream). Stale Time/Ended must not act.
   const stale = gen != null && gen !== V.playGen;
   switch (name) {
+    case "Unpaused": // how Roon reports a resume; "Playing" is not always sent
     case "Playing":
       if (stale) break;
       clearTimeout(V.playTimer);
