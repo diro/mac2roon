@@ -95,6 +95,25 @@ macOS 會問「想要控制『音樂』」——按 **允許**(讀取現正播�
 
 ---
 
+## 6.5(實驗功能)不用 BlackHole:直接擷取 Apple Music
+
+需要 **macOS 14.2 以上**和 Xcode Command Line Tools(`xcode-select --install`)。用這個方式可以跳過 BlackHole 和第 3 步的切換輸出。
+
+```sh
+npm run build:tap      # 編譯擷取程式
+npm run probe:tap      # 先播一首無損歌曲,再執行,會量測 15 秒
+```
+
+第一次會要求「系統音訊錄製」權限,請按允許。沒跳視窗又只錄到靜音時,到「系統設定 → 隱私權與安全性 → 螢幕與系統錄音 → 僅系統錄音」手動加入 `native/build/mac2roon-tap`。重新編譯後可能要再授權一次。
+
+量測結果怎麼看:
+- `audioSeconds` 要接近 `wallSeconds`,`droppedFrames` 要是 0 → 沒有掉樣本。
+- `grid`:16-bit 無損歌曲應該是 `16-bit`,24-bit 應該是 `24-bit`。`off-grid` 代表樣本被改過(音量不是 100%、EQ、Sound Check、全景聲、取樣率不符或有損音源)。`silent` 代表沒權限或沒在播。
+
+最後在 Roon 的擴充功能設定,把 **Capture device** 選成 **Apple Music (direct tap)**。
+
+---
+
 ## 7.(選配)Bit-perfect 無損
 
 要逐曲 bit-perfect,需要讓 BlackHole 的取樣率跟著曲目走,並確保整條鏈都不動到 bit。

@@ -5,6 +5,7 @@
 import { execFile } from "node:child_process";
 import { cfg } from "./config.mjs";
 import { makeLogger } from "./util.mjs";
+import { TAP_DEVICE, tapAvailable } from "./tap.mjs";
 
 const log = makeLogger("devices");
 
@@ -15,7 +16,9 @@ export function listAudioDevices() {
       ["-hide_banner", "-f", "avfoundation", "-list_devices", "true", "-i", ""],
       { timeout: 10_000 },
       (_err, _stdout, stderr) => {
-        resolve(parseDevices(stderr || ""));
+        const devices = parseDevices(stderr || "");
+        if (tapAvailable()) devices.push({ index: null, name: TAP_DEVICE });
+        resolve(devices);
       }
     );
   });
@@ -67,13 +70,14 @@ export function getDeviceRate(name) {
 }
 
 // Pick a sensible default device NAME: prefer a virtual loopback device
-// (BlackHole / Loopback / Aggregate), else fall back to the first device.
+// (BlackHole / Loopback / Aggregate), else the process tap. Never fall back to
+// an arbitrary input: that is usually the microphone.
 // Names (not indices) are used because the capture engine is sox/CoreAudio.
 export function pickDefault(devices) {
   const pref = devices.find((d) =>
     /blackhole|loopback|aggregate|multi[- ]?output|soundflower/i.test(d.name)
   );
-  return (pref || devices[0])?.name;
+  return (pref || devices.find((d) => d.name === TAP_DEVICE))?.name;
 }
 
 // CLI entrypoint: `npm run devices`
@@ -83,12 +87,12 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     log.warn("No avfoundation audio devices found.");
   } else {
     log.info("Capture devices:");
-    for (const d of devices) console.log(`  [${d.index}] ${d.name}`);
+    for (const d of devices) console.log(`  [${d.index ?? "tap"}] ${d.name}`);
     const def = pickDefault(devices);
-    log.info(`Suggested default: ${def}`);
-    if (!devices.some((d) => /blackhole|loopback/i.test(d.name))) {
+    log.info(`Suggested default: ${def || "(none)"}`);
+    if (!def) {
       log.warn(
-        "No BlackHole/Loopback found. Install BlackHole to capture system/Apple Music audio (see README)."
+        "Nothing to capture from. Run `npm run build:tap` (macOS 14.2+) or install BlackHole (see README)."
       );
     }
   }

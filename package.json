@@ -11,6 +11,9 @@
     "start": "node src/index.mjs",
     "devices": "node src/devices.mjs",
     "test:audio": "node src/audio-selftest.mjs",
+    "build:tap": "./scripts/build-tap.sh",
+    "probe:tap": "native/build/mac2roon-tap --probe 15",
+    "test": "node --test test/*.test.mjs",
     "check": "for f in src/*.mjs; do node --check \"$f\" || exit 1; done && echo OK"
   },
   "engines": {

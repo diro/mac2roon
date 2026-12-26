@@ -11,16 +11,23 @@ import http from "node:http";
 import { spawn } from "node:child_process";
 import { cfg, streamPath, streamContentType } from "./config.mjs";
 import { makeLogger } from "./util.mjs";
+import { TAP_DEVICE, spawnTap } from "./tap.mjs";
 
 const log = makeLogger("audio");
 
 let currentArt = null; // { buffer, contentType }
-let captureDeviceName = null; // CoreAudio device name (sox), set by roon.mjs
+let captureDeviceName = null; // CoreAudio device name (sox) or TAP_DEVICE, set by roon.mjs
+let tapAllApps = false; // process tap: every app instead of just Apple Music
+let onTapEvent = () => {}; // process tap events, handled by roon.mjs
 let activeProcs = new Set(); // { sox, ff } pairs
 let lastCaptureRate = null; // parsed from ffmpeg for bit-perfect verification
 
 export function setCaptureDevice(name) {
   captureDeviceName = name;
+}
+export function setTapOptions({ allApps, onEvent }) {
+  if (allApps !== undefined) tapAllApps = allApps;
+  if (onEvent) onTapEvent = onEvent;
 }
 export function getLastCaptureRate() {
   return lastCaptureRate;
@@ -31,16 +38,20 @@ export function setArtwork(buffer, contentType) {
 
 // sox captures CoreAudio (gapless) -> WAV on stdout; ffmpeg encodes WAV ->
 // FLAC (Ogg or raw) on stdout. We never resample, so the device's native rate
-// flows straight through (bit-perfect).
+// flows straight through (bit-perfect). With TAP_DEVICE the process-tap helper
+// takes sox's place and writes the same kind of WAV.
 function spawnCapture() {
   if (!captureDeviceName) {
     throw new Error("capture device not configured");
   }
-  const sox = spawn(
-    cfg.sox,
-    ["-q", "-t", "coreaudio", captureDeviceName, "-t", "wav", "-"],
-    { stdio: ["ignore", "pipe", "pipe"] }
-  );
+  const useTap = captureDeviceName === TAP_DEVICE;
+  const sox = useTap
+    ? spawnTap({ allApps: tapAllApps, onEvent: (e) => activeProcs.has(pair) && onTapEvent(e) })
+    : spawn(
+        cfg.sox,
+        ["-q", "-t", "coreaudio", captureDeviceName, "-t", "wav", "-"],
+        { stdio: ["ignore", "pipe", "pipe"] }
+      );
   const ff = spawn(
     cfg.ffmpeg,
     [
@@ -49,9 +60,8 @@ function spawnCapture() {
       "info", // parse "Audio: ... Hz" once for the bit-perfect rate log
       "-nostats", // no recurring progress lines (avoids stderr spam/jank)
       // Low-latency input: don't sit there probing/analyzing the WAV pipe before
-      // emitting — start encoding ASAP to cut startup delay.
-      "-fflags",
-      "nobuffer",
+      // emitting — start encoding ASAP to cut startup delay. (Not "-fflags
+      // nobuffer": it throws the probed samples away, ~64 ms at every start.)
       "-probesize",
       "32768",
       "-analyzeduration",
@@ -79,10 +89,12 @@ function spawnCapture() {
   sox.stdout.on("error", () => {});
   ff.stdin.on("error", () => {});
 
-  sox.stderr.on("data", (d) => {
-    const s = d.toString().trim();
-    if (s) log.debug("sox:", s);
-  });
+  if (!useTap) {
+    sox.stderr.on("data", (d) => {
+      const s = d.toString().trim();
+      if (s) log.debug("sox:", s);
+    });
+  }
   ff.stderr.on("data", (d) => {
     const s = d.toString().trim();
     if (!s) return;
@@ -105,14 +117,14 @@ function spawnCapture() {
     }
   };
   sox.on("close", (code, sig) => {
-    log.debug(`sox exited code=${code} sig=${sig}`);
+    log.debug(`${useTap ? "tap" : "sox"} exited code=${code} sig=${sig}`);
     killPair();
   });
   ff.on("close", (code, sig) => {
     log.debug(`ffmpeg exited code=${code} sig=${sig}`);
     killPair();
   });
-  sox.on("error", (e) => log.error("sox spawn error:", e.message));
+  sox.on("error", (e) => log.error("capture spawn error:", e.message));
   ff.on("error", (e) => log.error("ffmpeg spawn error:", e.message));
 
   return pair;

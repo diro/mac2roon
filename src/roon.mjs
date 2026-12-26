@@ -12,9 +12,11 @@ import { makeLogger } from "./util.mjs";
 import { listAudioDevices, pickDefault, getDeviceRate } from "./devices.mjs";
 import {
   setCaptureDevice,
+  setTapOptions,
   setArtwork,
   killAllCaptures,
 } from "./audio-server.mjs";
+import { TAP_DEVICE } from "./tap.mjs";
 import {
   getNowPlaying,
   getArtwork,
@@ -62,7 +64,7 @@ function makeLayout(s) {
     value: d.name,
   }));
   if (!deviceValues.length)
-    deviceValues.push({ title: "(no devices found — install BlackHole)", value: "" });
+    deviceValues.push({ title: "(no devices found — see README)", value: "" });
 
   return {
     values: s,
@@ -72,7 +74,7 @@ function makeLayout(s) {
         type: "dropdown",
         title: "Capture device",
         subtitle:
-          "The macOS device sox captures (CoreAudio). Pick BlackHole (or your loopback/aggregate device).",
+          `"${TAP_DEVICE}" needs no extra driver. Otherwise pick BlackHole (or your loopback/aggregate device).`,
         setting: "device_name",
         values: deviceValues,
       },
@@ -109,6 +111,7 @@ function applySettings(next) {
   settings = next;
 
   if (settings.device_name) setCaptureDevice(settings.device_name);
+  setTapOptions({ allApps: settings.stream_mode === "always" });
 
   resolveZone();
 
@@ -116,8 +119,11 @@ function applySettings(next) {
   const zoneChanged = prevZone !== settings.output?.output_id;
   const modeChanged = prevMode !== settings.stream_mode;
 
-  if ((deviceChanged || zoneChanged) && V.streaming) {
-    log.info("Device/zone changed — restarting stream");
+  // The tap captures different apps in each mode, so it has to be reopened.
+  const tapModeChanged = modeChanged && settings.device_name === TAP_DEVICE;
+
+  if ((deviceChanged || zoneChanged || tapModeChanged) && V.streaming) {
+    log.info("Device/zone/mode changed — restarting stream");
     stopStreaming().then(() => evaluate());
   } else if (modeChanged) {
     evaluate();
@@ -372,6 +378,7 @@ function scheduleRestart() {
 }
 
 async function stopStreaming() {
+  V.playGen++; // late messages about this session must not trigger a restart
   if (V.session) {
     try {
       V.session.end_session(() => {});
@@ -407,6 +414,32 @@ async function checkRate() {
     log.debug("checkRate error:", e.message);
   } finally {
     V.checkingRate = false;
+  }
+}
+
+// Events from the process-tap helper (see native/mac2roon-tap.m).
+async function handleTapEvent(e) {
+  switch (e.event) {
+    case "restart": // output device, sample rate or Music.app changed
+      if (!V.streaming) return;
+      log.info(`tap: ${e.reason} changed; restarting stream`);
+      await stopStreaming();
+      await evaluate(true);
+      break;
+    case "no-audio":
+      // A denied tap is indistinguishable from silence, so only complain when
+      // Music says it is playing.
+      if (V.streaming && V.lastMusicState === "playing") {
+        log.warn("tap: only silence while Music is playing — System Audio Recording permission?");
+        status("No sound captured. Allow mac2roon under System Audio Recording (Privacy & Security)", true);
+      }
+      break;
+    case "audio":
+      if (V.streaming) status("Playing…");
+      break;
+    case "error":
+      status(`Capture error: ${e.message}`, true);
+      break;
   }
 }
 
@@ -534,6 +567,7 @@ export async function initRoon() {
   // Default/migrate the capture device to a detected one (e.g. BlackHole).
   if (!settings.device_name && defaultDevice) settings.device_name = defaultDevice;
   if (settings.device_name) setCaptureDevice(settings.device_name);
+  setTapOptions({ allApps: settings.stream_mode === "always", onEvent: handleTapEvent });
 
   const svcSettings = new RoonApiSettings(V.roon, {
     get_settings: (cb) => cb(makeLayout(settings)),

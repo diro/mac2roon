@@ -36,6 +36,39 @@ Known limitations (Roon platform behavior — not fixable from this side):
 - **No per-track album art in Roon.** We send `image_url` (local artwork or an iTunes cover URL) but Roon does not fetch/render artwork for audioinput sources. Only the source's brand icon shows.
 - **Roon transport is stop-only.** A live/infinite stream is treated like internet radio, so Roon offers only **Stop** (no pause/skip/seek). Pressing Stop ends the session and Roon reverts to its own queue. **Control playback from Apple Music instead** — play/pause/next there, and Roon's now-playing follows. To return to the Mac source after a Stop, press play in Apple Music (Follow mode re-takes the zone).
 
+## Direct tap: no BlackHole (experimental, macOS 14.2+)
+
+Instead of a virtual audio device, mac2roon can capture Apple Music directly with
+a Core Audio **process tap**. You keep your normal output device, notification
+sounds stay out of the stream, and the Mac mutes Music locally only while Roon is
+playing it.
+
+```sh
+npm install
+npm run build:tap      # needs the Xcode Command Line Tools
+npm run probe:tap      # play a lossless song first; measures 15 s
+```
+
+macOS asks for **System Audio Recording** permission the first time. If no prompt
+appears and you get only silence, add `native/build/mac2roon-tap` by hand under
+System Settings → Privacy & Security → Screen & System Audio Recording → *System
+Audio Recording Only*. Rebuilding may require granting it again.
+
+Then pick **Apple Music (direct tap)** as the capture device in Roon. In
+*Always on* mode it captures every app, not only Music.
+
+How to read `probe:tap`:
+
+- `audioSeconds` should match `wallSeconds`, with `droppedFrames` 0: nothing lost.
+- `grid` shows whether samples still sit on exact integer steps. A lossless
+  16-bit track should say `16-bit`, a 24-bit track `24-bit`. `off-grid` means
+  something altered them: volume below 100%, EQ, Sound Check, Atmos, a sample-rate
+  mismatch, or a lossy track. `silent` means no permission or nothing playing.
+
+The capture runs at the output device's sample rate, so matching each track's rate
+still needs LosslessSwitcher, and the output device must support that rate. On a
+rate or output-device change the stream restarts by itself.
+
 ## Why sox (not ffmpeg) for capture
 
 ffmpeg's `avfoundation` audio input **drops ~10–13% of samples** (measured: 20 s of
@@ -47,7 +80,7 @@ encodes.
 
 - macOS, **Node ≥ 20** (tested on 25).
 - **ffmpeg + ffprobe**, **sox**: `brew install ffmpeg sox`
-- **BlackHole 2ch** (free virtual audio device): `brew install blackhole-2ch`, then reboot.
+- **BlackHole 2ch** (free virtual audio device): `brew install blackhole-2ch`, then reboot. Not needed with the [direct tap](#direct-tap-no-blackhole-experimental-macos-142).
 - *(optional)* **switchaudio-osx** to set the output device from the CLI: `brew install switchaudio-osx`
 - A **Roon Core** on the same LAN with at least one zone.
 

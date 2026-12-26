@@ -100,6 +100,14 @@ Roon shows now-playing, selects the zone, and offers Stop.
 
 ---
 
+## 6.5 (Experimental) Skip BlackHole: capture Apple Music directly
+
+On **macOS 14.2+**, `npm run build:tap` builds a helper that replaces BlackHole and
+the output switching in step 3. See [Direct tap](README.md#direct-tap-no-blackhole-experimental-macos-142)
+in the README for permissions and how to read `npm run probe:tap`.
+
+---
+
 ## 7. (Optional) Bit-perfect lossless
 
 For per-track bit-perfect, BlackHole's rate must follow each track and nothing in
