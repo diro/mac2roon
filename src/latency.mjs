@@ -1,115 +1,138 @@
 // Keeps the listener close to live.
 //
 // Roon buffers some seconds before it starts and then stays that far behind for
-// good. Once it is playing we pause Apple Music (already muted on the Mac) and
-// withhold the silence, so Roon plays from its buffer, then resume; a few times
-// over, until only `target` seconds are left. Nothing is cut from the song: the pause is never heard.
+// good. So before any music is heard we hold Apple Music, let Roon start on
+// inaudible filler, feed it slower than it plays until only `target` seconds are
+// left, check that it copes with that, and only then let the music go. Playing
+// music is never touched: adjusting it in mid-song is audible.
 import { makeLogger, sleep } from "./util.mjs";
 
 const log = makeLogger("latency");
-const SLACK = 0.3; // don't bother below this
-const SAMPLES = 4;
-// Catch up in steps: a Core that receives nothing for about 3 s stops and refills
-// its buffer, which is audible and undoes most of the gain.
-const STEP = 1.2;
-const MAX_TRIMS = 15;
-const RESUME = 0.25; // Music needs about this long to start again
+const SLACK = 0.3;
+const SAMPLES = 3;
 const MAX_TARGET = 3;
-const MAX_BEHIND = 30; // more than this is not a buffer but a misread position
+const TICK = 50; // ms
+const FILL_SPEED = 2; // x real time, until Roon starts
+const DRAIN_SPEED = 0.1; // never zero: a Core that receives nothing gives up and refills
+const HOLD = 4000; // ms Roon must cope with the short buffer; longer than SAMPLES take
+const GIVE_UP = 30000; // ms; then just play, however far behind
 
 export class Latency {
-  constructor({ target, music, canPause, onTarget = () => {} }) {
-    Object.assign(this, { target, music, canPause, onTarget });
+  constructor({ target, music, enabled, mayPlay = () => true, onTarget = () => {} }) {
+    Object.assign(this, { target, music, enabled, mayPlay, onTarget });
     this.reset(null);
   }
 
   // A new stream (or none).
   reset(gate) {
-    this.run = {}; // identity of this stream; a trim under way notices the change
+    this.run = {}; // identity of this stream
     this.gate = gate;
-    this.trims = 0;
-    this.busy = false;
-    this.settled = false;
+    this.playing = false;
+    this.ready = false;
     this.last = 0;
-    this.unreliable = false;
-    this.forget();
-  }
-
-  // Roon's position is about to jump or stand still: old readings are void.
-  forget() {
     this.starts = [];
+    this.guess = false; // starts holds only our own estimate from "Playing"
+    this.low = Infinity; // least we have been ahead during setup
   }
 
   // How far Roon is behind what we have sent, in seconds.
-  behind(now = Date.now() / 1000) {
-    return this.gate.seconds - (now - Math.min(...this.starts));
+  behind() {
+    return this.gate.seconds - (Date.now() / 1000 - Math.min(...this.starts));
+  }
+
+  // Roon started playing the stream.
+  started() {
+    if (this.playing) return;
+    this.playing = true;
+    this.starts = [Date.now() / 1000];
+    this.guess = true;
+    if (this.gate) log.info(`Roon started with ${this.gate.seconds.toFixed(1)} s buffered`);
   }
 
   // Roon paused or resumed. While paused, send nothing: it would only queue up.
   paused(yes) {
-    this.forget();
-    if (this.gate) this.gate.mode = yes ? "drop" : "pass";
+    this.starts = [];
+    if (this.gate && this.ready) this.gate.mode = yes ? "drop" : "pass";
   }
 
-  // Roon reports its position (whole seconds) about once a second.
-  async position(seconds) {
-    if (!this.gate?.rate || this.busy || this.unreliable) return;
-    if (seconds < this.last - 1) {
-      this.unreliable = true; // it no longer counts from the start of the stream
-      log.warn(`Roon's position went from ${this.last} to ${seconds} s; not adjusting the delay of this stream`);
+  // Roon reports its position (often whole seconds) about once a second.
+  position(seconds) {
+    if (!this.gate?.rate || seconds < this.last - 1) return;
+    this.last = seconds;
+    if (this.guess) {
+      this.guess = false;
+      this.starts = [];
+      this.low = Infinity;
+    }
+    const before = this.starts.length === SAMPLES ? this.behind() : null;
+    this.starts.push(Date.now() / 1000 - seconds);
+    if (this.starts.length > SAMPLES) this.starts.shift();
+    // Falling further behind means Roon ran dry and stood still for a moment.
+    if (this.ready && before !== null && this.behind() - before > SLACK) {
+      log.warn(`Roon ran out of audio and is now ${this.behind().toFixed(1)} s behind`);
+      this.raise();
+    }
+  }
+
+  raise() {
+    if (this.target >= MAX_TARGET) return;
+    this.target = Math.min(MAX_TARGET, +(this.target + SLACK).toFixed(1));
+    log.info(`will keep ${this.target} s from the next start on`);
+    this.onTarget(this.target);
+  }
+
+  // Call when Roon opens the stream, before any of it has been sent.
+  async prepare() {
+    const { run, gate } = this;
+    if (!this.target || !this.enabled()) {
+      this.ready = true;
       return;
     }
-    this.last = seconds;
-    const now = Date.now() / 1000;
-    const before = this.starts.length ? this.behind(now) : null;
-    this.starts.push(now - seconds);
-    if (this.starts.length > SAMPLES) this.starts.shift();
-    if (this.starts.length < SAMPLES) return;
-
-    const behind = this.behind(now);
-    if (behind < -1 || behind > MAX_BEHIND) return; // not a position in this stream
-    // A sudden jump after we trimmed means Roon ran dry and refilled its buffer.
-    if (this.settled && before !== null && behind - before > SLACK) {
-      this.target = Math.min(MAX_TARGET, +(this.target + 0.3).toFixed(1));
-      log.warn(`Roon ran out of audio; keeping ${this.target} s from now on`);
-      this.onTarget(this.target);
-      this.trims = 0;
+    gate.mode = "drop";
+    const current = () => this.run === run;
+    if (!(await this.music.pause())) {
+      gate.mode = "pass";
+      if (current()) this.ready = true;
+      return;
     }
-    if (behind > this.target + SLACK && this.trims < MAX_TRIMS && this.canPause()) await this.trim(behind);
-    else if (!this.settled && behind <= this.target + SLACK) this.settle(behind);
-  }
-
-  settle(behind) {
-    this.settled = true;
-    this.trims = 0;
-    log.info(`Roon is ${behind.toFixed(1)} s behind Apple Music`);
-  }
-
-  async trim(behind) {
-    const { run, gate } = this;
-    this.busy = true;
-    this.trims++;
-    this.settled = false;
-    if (this.trims === 1) log.info(`Roon is ${behind.toFixed(1)} s behind; catching up to ${this.target} s in small steps`);
-    else log.debug(`${behind.toFixed(1)} s behind`);
-    const goal = Math.max(this.target, behind - STEP) + RESUME;
-    const current = () => this.run === run && gate.mode === "skip-silence";
-    gate.mode = "skip-silence";
+    const t0 = Date.now();
+    let last = t0;
+    let holding = 0;
     try {
-      if (!(await this.music.pause())) return;
-      const deadline = Date.now() + (STEP + 1) * 1000;
-      while (current() && this.behind() > goal && Date.now() < deadline) await sleep(20);
-      if (!current()) return; // stopped or paused meanwhile: leave Music as it is
-      const resumed = Date.now();
-      await this.music.play();
-      // Keep holding back silence until the song is really back.
-      while (current() && gate.lastSound < resumed && Date.now() < resumed + 1500) await sleep(10);
-    } finally {
-      if (this.run === run) {
-        if (gate.mode === "skip-silence") gate.mode = "pass";
-        this.busy = false;
-        this.forget();
+      while (current() && Date.now() - t0 < GIVE_UP) {
+        await sleep(TICK);
+        if (!current()) return;
+        const now = Date.now();
+        const elapsed = (now - last) / 1000;
+        last = now;
+        if (!this.playing) {
+          gate.fill(elapsed * FILL_SPEED);
+          continue;
+        }
+        const behind = this.behind();
+        if (behind > this.low + SLACK) {
+          holding = 0; // it stood still to refill: that was too little
+          this.raise();
+          this.low = behind;
+        }
+        this.low = Math.min(this.low, behind);
+        if (holding) {
+          gate.fill(elapsed);
+          if (now - holding >= HOLD) break;
+        } else if (behind > this.target) gate.fill(elapsed * DRAIN_SPEED);
+        else {
+          gate.fill(elapsed);
+          holding = now;
+        }
       }
+      if (this.playing) log.info(`Roon is ${this.behind().toFixed(1)} s behind; music starts (after ${((Date.now() - t0) / 1000).toFixed(0)} s of setup)`);
+    } finally {
+      gate.mode = "pass"; // the capture itself is silent until Music resumes
+      if (current()) {
+        this.starts = [];
+        this.ready = true;
+      }
+      if (this.mayPlay()) await this.music.resume();
     }
   }
 }

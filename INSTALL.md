@@ -170,7 +170,7 @@ tail -f /tmp/mac2roon.out               # logs
 |---|---|---|
 | `PORT` | `4747` | HTTP stream port |
 | `ADVERTISE_HOST` | auto LAN IP | host in the URL handed to Roon (override if autodetect is wrong) |
-| `LATENCY` | `0.7` | Seconds Roon may stay behind Apple Music (*Follow* mode); raised by itself if it causes gaps |
+| `LATENCY` | `0.7` | Seconds Roon may stay behind Apple Music (*Follow* mode); set up in silence before the music starts; raised by itself if it causes gaps; `0` = off |
 | `CONTAINER` | auto | Only offer Roon `flac`, `wav` or `ogg`; by default the first one that plays is remembered |
 | `ITUNES_COUNTRY` | `US` | iTunes storefront for the artwork fallback (e.g. `TW`, `JP`) |
 | `POLL_MS` | `700` | Music.app poll interval (ms) |

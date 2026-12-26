@@ -1,5 +1,6 @@
 // Real-time simulation: a "Music" that only advances while playing, and a "Roon"
-// that fills a buffer before it starts and reports its position every second.
+// that fills a buffer before it starts, reports its position every second, and
+// refills when it runs dry or receives nothing for a while.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Gate } from "../src/gate.mjs";
@@ -8,6 +9,7 @@ import { sleep } from "../src/util.mjs";
 
 const RATE = 8000;
 const FRAME = 8; // 32-bit stereo
+const PATIENCE = 2000;
 
 function wavHeader() {
   const h = Buffer.alloc(44);
@@ -18,71 +20,78 @@ function wavHeader() {
   return h;
 }
 
-async function simulate({ prebuffer, seconds, script = () => {}, starveAt, patience = 2 }) {
+async function simulate({ prebuffer, minimum = 0, seconds, target = 0.7 }) {
   const gate = new Gate();
-  const got = []; // samples Roon received
+  const got = [];
   let head = true;
   gate.on("data", (b) => {
     if (head) return void (head = false);
-    for (let i = 0; i < b.length; i += FRAME) {
-      assert.equal(b.readInt32LE(i), b.readInt32LE(i + 4), "channels shifted");
-      got.push(b.readInt32LE(i));
-    }
+    for (let i = 0; i < b.length; i += FRAME) got.push(b.readInt32LE(i) >> 9);
   });
-  let playing = true, song = 0, plays = 0;
+  let playing = true, song = 0, plays = 0, pauses = 0;
   const music = {
-    pause: async () => (await sleep(80), (playing = false), true),
-    play: async () => (await sleep(80), setTimeout(() => (playing = true), 120), plays++, true),
+    pause: async () => (await sleep(80), (playing = false), pauses++, true),
+    resume: async () => (await sleep(80), setTimeout(() => (playing = true), 120), plays++, true),
   };
-  const lat = new Latency({ target: 0.7, music, canPause: () => true });
+  const lat = new Latency({ target, music, enabled: () => true });
   lat.reset(gate);
   gate.write(wavHeader());
+  lat.prepare();
   const t0 = performance.now();
-  let arrived = t0, had = 0;
-  let made = 0, pos = 0, started = false, last = t0, gaps = 0, tick = 0;
-  const log = [];
+  let made = 0, pos = 0, started = false, want = prebuffer * RATE, last = t0, tick = 0, had = 0, arrived = t0;
+  let musicStalls = 0;
   while (performance.now() - t0 < seconds * 1000) {
     await sleep(10);
     const now = performance.now(), due = Math.floor(((now - t0) / 1000) * RATE) - made;
     const b = Buffer.alloc(due * FRAME);
-    if (playing) for (let i = 0; i < due; i++) { song++; b.writeInt32LE(song, i * FRAME); b.writeInt32LE(song, i * FRAME + 4); }
+    if (playing) for (let i = 0; i < due; i++) { song++; b.writeInt32LE(song << 9, i * FRAME); b.writeInt32LE(song << 9, i * FRAME + 4); }
     made += due;
-    // odd-sized pieces, as from a pipe
-    gate.write(b.subarray(0, 13)); gate.write(b.subarray(13));
+    gate.write(b.subarray(0, 13)); gate.write(b.subarray(13)); // odd pieces, as from a pipe
     if (got.length > had) (had = got.length), (arrived = now);
-    if (started && now - arrived > patience * 1000) { gaps++; started = false; prebuffer = got.length / RATE + 2; } // gave up waiting
-    if (!started && got.length >= prebuffer * RATE) started = true;
+    if (!started && got.length - pos >= want) (started = true), lat.started();
     else if (started) {
       pos += ((now - last) / 1000) * RATE;
-      if (pos > got.length) { pos = got.length; gaps++; started = false; prebuffer = got.length / RATE + starveAt; }
-      if (pos / RATE >= tick + 1) { tick = Math.floor(pos / RATE); lat.position(tick); }
+      if (got.length - pos <= minimum * RATE || now - arrived > PATIENCE) {
+        pos = Math.min(pos, got.length);
+        started = false;
+        want = 2 * RATE;
+        if (plays) musicStalls++;
+      }
+      if (pos / RATE >= tick + 1) lat.position((tick = Math.floor(pos / RATE)));
     }
     last = now;
-    log.push((got.length - pos) / RATE);
-    script((now - t0) / 1000, { lat, music: { set: (p) => (playing = p) } });
   }
-  return { got, behind: log.at(-1), plays, gaps, lat };
+  return { sound: got.filter((v) => v > 0), behind: (got.length - pos) / RATE, plays, pauses, musicStalls, lat };
 }
 
-test("catches up to under a second without losing or repeating any audio", async () => {
-  const r = await simulate({ prebuffer: 4, seconds: 26 });
-  const sound = r.got.filter((v) => v !== 0);
-  sound.forEach((v, i) => assert.equal(v, i + 1));
-  assert.ok(r.got.length - sound.length < RATE * 0.05, "audible pause left in the stream");
+const intact = (r) => r.sound.forEach((v, i) => assert.equal(v, r.sound[0] + i));
+
+test("music starts under a second behind and is never touched again", async () => {
+  const r = await simulate({ prebuffer: 5, seconds: 20 });
+  intact(r);
+  assert.ok(r.sound.length > RATE * 2);
   assert.ok(r.behind < 1 && r.behind > 0.3, `ended ${r.behind} s behind`);
-  assert.equal(r.gaps, 0);
+  assert.deepEqual([r.pauses, r.plays, r.musicStalls], [1, 1, 0]);
 });
 
-test("a short buffer is left alone", async () => {
-  const r = await simulate({ prebuffer: 0.6, seconds: 7 });
-  assert.equal(r.plays, 0);
+test("finds a longer delay, still in silence, when Roon needs one", async () => {
+  const r = await simulate({ prebuffer: 3, minimum: 0.8, seconds: 34 });
+  intact(r);
+  assert.ok(r.lat.target > 0.7);
+  assert.deepEqual([r.pauses, r.plays, r.musicStalls], [1, 1, 0]);
 });
 
-test("nothing queues up while Roon is paused, and Music isn't restarted", async () => {
+test("0 turns it off", async () => {
+  const r = await simulate({ prebuffer: 1, seconds: 3, target: 0 });
+  assert.deepEqual([r.pauses, r.plays], [0, 0]);
+});
+
+test("nothing queues up while Roon is paused", () => {
   const gate = new Gate();
   gate.resume();
-  const lat = new Latency({ target: 0.7, music: {}, canPause: () => true });
+  const lat = new Latency({ target: 0, music: {}, enabled: () => true });
   lat.reset(gate);
+  lat.prepare();
   gate.write(wavHeader());
   gate.write(Buffer.alloc(FRAME * 100, 1));
   lat.paused(true);
@@ -92,28 +101,18 @@ test("nothing queues up while Roon is paused, and Music isn't restarted", async 
   assert.equal(gate.sent, 110);
 });
 
-test("keeps more in reserve after Roon runs dry", async (t) => {
-  t.mock.timers.enable({ apis: ["Date"], now: 1e12 });
-  const lat = new Latency({ target: 0.7, music: {}, canPause: () => false });
-  lat.reset({ rate: 1, mode: "pass", get seconds() { return (Date.now() - 1e12) / 1000; } });
-  let position = -0.7;
-  const play = async (seconds) => {
-    for (let i = 0; i < seconds; i++) {
-      t.mock.timers.tick(1000);
-      await lat.position((position += 1));
-    }
-  };
-  await play(8);
-  assert.equal(lat.settled, true);
-  assert.equal(lat.target, 0.7);
-  t.mock.timers.tick(2000); // silence: Roon stands still while audio keeps coming
-  await play(8);
-  assert.equal(lat.target, 1);
-});
-
-test("a position that jumps back never pauses Music", async () => {
-  const lat = new Latency({ target: 0.7, music: { pause: () => assert.fail("paused Music") }, canPause: () => true });
-  lat.reset({ rate: 1, seconds: 20, mode: "pass" });
-  for (const p of [18, 19, 0, 1, 2, 3, 4, 5]) await lat.position(p);
-  assert.equal(lat.unreliable, true);
+test("Music is released if the stream fails during setup, but not after Stop", async () => {
+  for (const stopped of [false, true]) {
+    let resumed = 0;
+    const music = { pause: async () => true, resume: async () => resumed++ };
+    const lat = new Latency({ target: 0.7, music, enabled: () => true, mayPlay: () => !stopped });
+    const gate = new Gate();
+    gate.resume();
+    lat.reset(gate);
+    const p = lat.prepare();
+    await sleep(120);
+    lat.reset(null);
+    await p;
+    assert.equal(resumed, stopped ? 0 : 1);
+  }
 });

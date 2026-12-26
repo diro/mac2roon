@@ -353,11 +353,15 @@ function positionOf(body) {
 const latency = new Latency({
   target: cfg.latency,
   music,
-  // Only Apple Music can be paused to catch up, and only if it is what's playing.
-  canPause: () => settings.stream_mode !== "always" && V.lastMusicState === "playing" && !V.roonPaused,
+  // Only Apple Music can be held back, and only if it is what's playing.
+  enabled: () => settings.stream_mode !== "always" && V.lastMusicState === "playing",
+  mayPlay: () => !V.userStopped && !V.roonPaused,
   onTarget: (seconds) => V.roon.save_config("latency", seconds),
 });
-setStreamListener((gate) => latency.reset(gate));
+setStreamListener((gate) => {
+  latency.reset(gate);
+  latency.prepare().catch((e) => log.error("latency setup:", e.message));
+});
 
 // Next/previous pressed in Roon or on the player. Roon doesn't document the
 // message, nor whether it belongs to the session or to play(), so accept both and
@@ -401,6 +405,7 @@ function onPlayMessage(m, b, gen) {
       enableSkipButtons(); // again: starting a track may have reset them
       status("Playing…");
       log.debug("Roon: Playing");
+      latency.started();
       if (V.roonPaused) {
         V.roonPaused = false;
         latency.paused(false);

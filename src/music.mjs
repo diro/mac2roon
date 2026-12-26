@@ -200,6 +200,17 @@ async function tell(cmd) {
 
 export const music = {
   play: () => tell("play"),
+  // Continue after setup; a song that had barely begun starts over.
+  resume: async () => {
+    try {
+      await osascript(`if application "Music" is running then
+tell application "Music"
+if player position < 10 then set player position to 0
+end tell
+end if`);
+    } catch {} // e.g. a radio station has no position
+    return tell("play");
+  },
   pause: () => tell("pause"),
   playpause: () => tell("playpause"),
   next: () => tell("next track"),

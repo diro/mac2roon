@@ -1,15 +1,12 @@
-// Sits between the capture (WAV) and the encoder. It counts the audio sent on and
-// can hold back silence, or everything, so the listener falls less far behind.
+// Sits between the capture (WAV) and the encoder. It counts the audio sent on, and
+// can replace the capture with inaudible filler while the delay is being set up.
 import { Transform } from "node:stream";
 
-const BLOCK_FRAMES = 64;
-
 export class Gate extends Transform {
-  mode = "pass"; // "pass" | "skip-silence" | "drop"
+  mode = "pass"; // "pass" | "drop"
   rate = 0;
   frame = 0; // bytes per sample frame
   sent = 0; // frames passed on
-  lastSound = 0; // when a non-silent block was last passed on (ms)
   #rest = Buffer.alloc(0);
 
   // Seconds of audio passed on since the stream began.
@@ -37,17 +34,18 @@ export class Gate extends Transform {
     buf = buf.subarray(0, whole);
 
     if (this.mode === "pass") this.#pass(buf);
-    else if (this.mode === "skip-silence") {
-      const step = BLOCK_FRAMES * this.frame;
-      for (let i = 0; i < buf.length; i += step) {
-        const block = buf.subarray(i, i + step);
-        if (block.some((b) => b !== 0)) {
-          this.lastSound = Date.now();
-          this.#pass(block);
-        }
-      }
-    }
     done();
+  }
+
+  // Send filler: noise in the last bit (below -130 dBFS at 24 bits). Pure silence
+  // compresses to almost nothing, and Roon may wait for a number of bytes.
+  fill(seconds) {
+    if (!this.rate || seconds <= 0) return;
+    const bytes = this.frame / 2; // per sample; always stereo or treated as such
+    const step = bytes === 4 ? 256 : 1;
+    const buf = Buffer.alloc(Math.round(seconds * this.rate) * this.frame);
+    for (let i = 0; i + bytes <= buf.length; i += bytes) buf.writeIntLE(((Math.random() * 3) | 0) * step - step, i, bytes);
+    this.#pass(buf);
   }
 
   #pass(buf) {
