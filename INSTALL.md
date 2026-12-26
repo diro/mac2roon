@@ -66,7 +66,7 @@ Start a track in Apple Music, then:
 
 ```sh
 npm run test:audio "BlackHole 2ch" 15
-# PASS = lossless FLAC captured at NNNNN Hz, with captured duration = 15 s (no dropped samples)
+# Prints PASS, or FAIL with the reason if samples are lost or only silence arrives
 ```
 
 ---
@@ -92,7 +92,7 @@ When the log shows `Discovery started`, it's waiting to pair with Roon.
    - **Roon zone**: the zone you want to play to
    - **Capture device**: **BlackHole 2ch**
    - **Stream mode**: **Follow Apple Music** (starts with playback)
-   - **Per-track artwork**: On
+   - **Per-track artwork**: Off (Roon doesn't show it for this kind of source)
 4. **Play something in Apple Music** → the source appears in that zone and starts playing.
 
 ✅ That's a working setup. Control playback (play/pause/skip) from **Apple Music**;
@@ -154,10 +154,10 @@ tail -f /tmp/mac2roon.out               # logs
 
 ## Troubleshooting
 
-- **Crackling**: ensure capture uses sox (default in this version). Check with `npm run test:audio` — captured duration must equal the requested seconds.
-- **No now-playing / can't read track**: System Settings → Privacy & Security → Automation → allow control of "Music". Under the service, you may need to run `npm start` from a terminal once to (re)grant it.
+- **Crackling**: ensure capture uses sox (default in this version). Check with `npm run test:audio` — it fails if samples are lost.
+- **No now-playing / can't read track**: System Settings → Privacy & Security → Automation → allow control of "Music". Under the service, stop it first (`launchctl bootout gui/$(id -u)/com.diro.mac2roon`), run `npm start` from a terminal to (re)grant it, then run `install-service.sh` again.
 - **"Please configure zone / device"**: set both in the extension Settings.
-- **Silent zone**: confirm BlackHole is the system output and Apple Music is playing.
+- **Silent zone**: confirm BlackHole is the system output and Apple Music is playing, and that Privacy & Security → Microphone allows it.
 - **Stream won't start**: try `CONTAINER=flac npm start`.
 - **Pressed Stop in Roon and it jumped to another album**: expected — Roon reverts a stopped live source to its own queue. Press play in Apple Music to return to the Mac source.
 - **No artwork**: Roon doesn't render per-track artwork for this source type (known platform limit).

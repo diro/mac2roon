@@ -13,6 +13,6 @@ const pcm = Buffer.alloc(FRAMES * 6);
 for (let i = 0; i < FRAMES * 2; i++) pcm.writeIntLE(sample(i), i * 3, 3);
 ev({ event: "audio" });
 process.stdout.write(pcm);
-// Like the real helper, keep the stream open: silence, so the encoder flushes.
-process.stdout.write(Buffer.alloc(FRAMES * 6));
+// Like the real helper, keep the stream open: silence, long enough that the encoder has flushed every page of the signal.
+process.stdout.write(Buffer.alloc(FRAMES * 6 * 3));
 setTimeout(() => {}, 2000);
