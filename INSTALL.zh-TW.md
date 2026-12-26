@@ -172,7 +172,7 @@ tail -f /tmp/mac2roon.out               # 看 log
 |---|---|---|
 | `PORT` | `4747` | HTTP 串流埠 |
 | `ADVERTISE_HOST` | 自動偵測區網 IP | 交給 Roon 的網址主機(自動偵測錯誤時手動指定) |
-| `LATENCY` | `0.7` | Roon 最多落後 Apple Music 幾秒(僅 Follow 模式);開播前先在無聲中調好;會造成斷音時自動調高;`0` 為關閉 |
+| `LATENCY` | `0`(關閉) | 實驗功能:Roon 最多落後 Apple Music 幾秒(僅 Follow 模式);開播前先在無聲中調好;會造成斷音時自動調高 |
 | `CONTAINER` | 自動 | 限定用 `flac`、`wav` 或 `ogg`;預設會自動試到能播的格式並記住 |
 | `ITUNES_COUNTRY` | `US` | 封面備援的 iTunes 商店地區(例如 `TW`) |
 | `POLL_MS` | `700` | Music.app 輪詢間隔(毫秒) |

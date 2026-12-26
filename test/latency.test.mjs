@@ -20,7 +20,7 @@ function wavHeader() {
   return h;
 }
 
-async function simulate({ prebuffer, minimum = 0, seconds, target = 0.7 }) {
+async function simulate({ prebuffer, minimum = 0, seconds, target = 0.7, lateStart = 0 }) {
   const gate = new Gate();
   const got = [];
   let head = true;
@@ -39,7 +39,7 @@ async function simulate({ prebuffer, minimum = 0, seconds, target = 0.7 }) {
   lat.prepare();
   const t0 = performance.now();
   let made = 0, pos = 0, started = false, want = prebuffer * RATE, last = t0, tick = 0, had = 0, arrived = t0;
-  let musicStalls = 0;
+  let musicStalls = 0, hold = 0;
   while (performance.now() - t0 < seconds * 1000) {
     await sleep(10);
     const now = performance.now(), due = Math.floor(((now - t0) / 1000) * RATE) - made;
@@ -48,8 +48,8 @@ async function simulate({ prebuffer, minimum = 0, seconds, target = 0.7 }) {
     made += due;
     gate.write(b.subarray(0, 13)); gate.write(b.subarray(13)); // odd pieces, as from a pipe
     if (got.length > had) (had = got.length), (arrived = now);
-    if (!started && got.length - pos >= want) (started = true), lat.started();
-    else if (started) {
+    if (!started && got.length - pos >= want) (started = true), (hold = now + lateStart * 1000), (lateStart = 0), lat.started();
+    else if (started && now >= hold) {
       pos += ((now - last) / 1000) * RATE;
       if (got.length - pos <= minimum * RATE || now - arrived > PATIENCE) {
         pos = Math.min(pos, got.length);
@@ -78,6 +78,13 @@ test("finds a longer delay, still in silence, when Roon needs one", async () => 
   const r = await simulate({ prebuffer: 3, minimum: 0.8, seconds: 34 });
   intact(r);
   assert.ok(r.lat.target > 0.7);
+  assert.deepEqual([r.pauses, r.plays, r.musicStalls], [1, 1, 0]);
+});
+
+test("isn't fooled when Roon says Playing long before it moves", async () => {
+  const r = await simulate({ prebuffer: 2, lateStart: 4, seconds: 24 });
+  intact(r);
+  assert.ok(r.sound.length > RATE && r.behind < 1.3, `ended ${r.behind} s behind`);
   assert.deepEqual([r.pauses, r.plays, r.musicStalls], [1, 1, 0]);
 });
 

@@ -33,8 +33,8 @@ export const cfg = {
   // address at once without connecting, but plays the same address as a "track".
   // CONTAINER=flac|wav|ogg restricts the list.
   formats: [
+    { type: "track", container: "wav" }, // Roon buffers 2-3 s of this, but 6 s of FLAC
     { type: "track", container: "flac" },
-    { type: "track", container: "wav" },
     { type: "track", container: "ogg" },
     { type: "channel", container: "ogg" },
     { type: "channel", container: "flac" },
@@ -52,9 +52,10 @@ export const cfg = {
   // Metadata poll interval against Music.app (ms). Lower = faster start when you
   // press play (Follow mode) and faster now-playing updates, at a little more
   // osascript overhead.
-  // How many seconds behind Apple Music Roon may play; 0 leaves it to Roon. Raised
-  // by itself if it causes gaps.
-  latency: Number(process.env.LATENCY ?? 0.7),
+  // Experimental: how many seconds behind Apple Music Roon may play. 0 leaves it to
+  // Roon, which is stable (2-3 s with WAV). At 0.7 a Roon 2.76 Core ended the
+  // stream after about 30 s, twice.
+  latency: Number(process.env.LATENCY) || 0,
 
   pollMs: int("POLL_MS", 700),
 

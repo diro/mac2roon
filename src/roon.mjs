@@ -457,7 +457,7 @@ function streamStable() {
   V.formatProven = true;
   const { type, container } = cfg.formats[V.format];
   log.info(`this Roon Core plays ${container} as a ${type}; remembering that`);
-  V.roon.save_config("stream_format", { type, container });
+  V.roon.save_config("stream_format", { type, container, v: 2 });
 }
 
 // The stream ended by itself or never began. Until some format has proven itself,
@@ -725,14 +725,15 @@ export async function initRoon() {
       artwork: "off",
     };
   const known = V.roon.load_config("stream_format");
-  const index = cfg.formats.findIndex((f) => f.type === known?.type && f.container === known?.container);
+  // FLAC may have been remembered when it was still tried first; give WAV a chance.
+  const index = cfg.formats.findIndex((f) => f.type === known?.type && f.container === known?.container && known?.v === 2);
   if (index >= 0) {
     V.format = index;
     V.formatProven = true;
   }
-  // A higher value learned earlier, unless LATENCY asks for something specific.
+  // A higher value learned earlier.
   const learned = V.roon.load_config("latency");
-  if (learned && !process.env.LATENCY) latency.target = learned;
+  if (cfg.latency && learned > cfg.latency) latency.target = learned;
   // Default/migrate the capture device to a detected one (e.g. BlackHole).
   if (!settings.device_name && defaultDevice) settings.device_name = defaultDevice;
   if (settings.device_name) setCaptureDevice(settings.device_name);

@@ -32,6 +32,7 @@ export class Latency {
     this.last = 0;
     this.starts = [];
     this.guess = false; // starts holds only our own estimate from "Playing"
+    this.reported = false;
     this.low = Infinity; // least we have been ahead during setup
   }
 
@@ -67,6 +68,10 @@ export class Latency {
     const before = this.starts.length === SAMPLES ? this.behind() : null;
     this.starts.push(Date.now() / 1000 - seconds);
     if (this.starts.length > SAMPLES) this.starts.shift();
+    if (this.ready && !this.reported && this.starts.length === SAMPLES) {
+      this.reported = true;
+      log.info(`Roon is ${this.behind().toFixed(1)} s behind Apple Music`);
+    }
     // Falling further behind means Roon ran dry and stood still for a moment.
     if (this.ready && before !== null && this.behind() - before > SLACK) {
       log.warn(`Roon ran out of audio and is now ${this.behind().toFixed(1)} s behind`);
@@ -75,7 +80,7 @@ export class Latency {
   }
 
   raise() {
-    if (this.target >= MAX_TARGET) return;
+    if (!this.target || this.target >= MAX_TARGET) return;
     this.target = Math.min(MAX_TARGET, +(this.target + SLACK).toFixed(1));
     log.info(`will keep ${this.target} s from the next start on`);
     this.onTarget(this.target);
@@ -116,9 +121,12 @@ export class Latency {
           this.low = behind;
         }
         this.low = Math.min(this.low, behind);
+        // Roon says "Playing" some time before its position moves, so our first
+        // estimate can be far too low.
+        if (holding && behind > this.target + SLACK) holding = 0;
         if (holding) {
           gate.fill(elapsed);
-          if (now - holding >= HOLD) break;
+          if (now - holding >= HOLD && this.starts.length === SAMPLES) break;
         } else if (behind > this.target) gate.fill(elapsed * DRAIN_SPEED);
         else {
           gate.fill(elapsed);
