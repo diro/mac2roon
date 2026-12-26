@@ -4,7 +4,7 @@
 // in audio-server.mjs and roon.mjs.
 import { startAudioServer } from "./audio-server.mjs";
 import { initRoon, shutdownRoon } from "./roon.mjs";
-import { cfg, streamUrl } from "./config.mjs";
+import { cfg } from "./config.mjs";
 import { makeLogger } from "./util.mjs";
 
 const log = makeLogger("main");
@@ -12,7 +12,6 @@ const log = makeLogger("main");
 async function main() {
   log.info(`mac2roon ${cfg.extension.display_version} starting`);
   await startAudioServer();
-  log.info(`stream URL (handed to Roon): ${streamUrl()}`);
   await initRoon();
 }
 

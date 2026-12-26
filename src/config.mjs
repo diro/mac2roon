@@ -28,9 +28,17 @@ export const cfg = {
   // sox captures gaplessly; ffmpeg only encodes.
   sox: process.env.SOX || "sox",
   ffmpeg: process.env.FFMPEG || "ffmpeg",
-  // Output container Roon pulls. "ogg" => Ogg-FLAC (community-reported default
-  // for the audioinput service); "flac" => native FLAC stream. Both lossless.
-  container: (process.env.CONTAINER || "ogg").toLowerCase(),
+  // How the stream is offered to Roon, best first; roon.mjs moves on when the Core
+  // doesn't play one. All are lossless. Roon 2.76 ends a "channel" (radio) on a LAN
+  // address at once without connecting, but plays the same address as a "track".
+  // CONTAINER=flac|wav|ogg restricts the list.
+  formats: [
+    { type: "track", container: "flac" },
+    { type: "track", container: "wav" },
+    { type: "track", container: "ogg" },
+    { type: "channel", container: "ogg" },
+    { type: "channel", container: "flac" },
+  ].filter((f) => !process.env.CONTAINER || f.container === process.env.CONTAINER.toLowerCase()),
   // NOTE on sample rate / bit-perfect: avfoundation captures at the device's
   // *native* rate and we deliberately do NOT resample. So bit-perfect is
   // controlled at the DEVICE: set BlackHole's rate in Audio MIDI Setup (or
@@ -67,18 +75,12 @@ export const cfg = {
   },
 };
 
-export function streamPath() {
-  return cfg.container === "flac" ? "/stream.flac" : "/stream.ogg";
-}
-
-export function streamUrl() {
-  return `http://${cfg.advertiseHost}:${cfg.port}/${accessKey}${streamPath()}`;
+export function streamUrl(container) {
+  return `http://${cfg.advertiseHost}:${cfg.port}/${accessKey}/stream.${container}`;
 }
 
 export function artUrl(token) {
   return `http://${cfg.advertiseHost}:${cfg.port}/${accessKey}/art?v=${token}`;
 }
 
-export function streamContentType() {
-  return cfg.container === "flac" ? "audio/flac" : "application/ogg";
-}
+export const CONTENT_TYPES = { flac: "audio/flac", ogg: "application/ogg", wav: "audio/wav" };

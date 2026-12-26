@@ -35,10 +35,9 @@ else if (/^\d+$/.test(argDev)) deviceName = devices.find((d) => d.index === Numb
 else deviceName = argDev;
 if (!deviceName) finish(1, "no capture device. Name one, install BlackHole, or run `npm run build:tap`.");
 
-cfg.container = "ogg"; // its pages carry the sample count we time against
 setCaptureDevice(deviceName);
 await startAudioServer();
-const url = new URL(streamUrl());
+const url = new URL(streamUrl("ogg")); // Ogg pages carry the sample count we time against
 url.hostname = "127.0.0.1";
 log.info(`Capturing "${deviceName}" for ${seconds}s …`);
 

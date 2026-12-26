@@ -14,9 +14,9 @@ now-playing.
  Apple Music / any app
         │  (CoreAudio, system output = BlackHole)
         ▼
-   BlackHole 2ch ──► sox (CoreAudio capture, gapless) ──► ffmpeg (FLAC/Ogg, no resample)
+   BlackHole 2ch ──► sox (CoreAudio capture, gapless) ──► ffmpeg (FLAC, no resample)
                                                                 │
-                                                  HTTP  http://<mac-lan-ip>:4747/stream.ogg
+                                                  HTTP  http://<mac-lan-ip>:4747/…/stream.flac
                                                                 │  Roon pulls this
                                                                 ▼
    Music.app ──AppleScript──► mac2roon ──node-roon-api-audioinput──► Roon zone (RAAT)
@@ -145,7 +145,7 @@ extension Settings and persist to `./config.json`. Env vars:
 |-----|---------|---------|
 | `PORT` | `4747` | HTTP stream port |
 | `ADVERTISE_HOST` | auto LAN IP | host in the URL handed to Roon (override if autodetect is wrong) |
-| `CONTAINER` | `ogg` | `ogg` (Ogg-FLAC) or `flac` |
+| `CONTAINER` | auto | Only offer Roon `flac`, `wav` or `ogg`. By default mac2roon tries each until one plays and remembers it |
 | `ITUNES_COUNTRY` | `US` | iTunes storefront for the artwork fallback (e.g. `TW`) |
 | `POLL_MS` | `700` | Music.app metadata poll interval |
 | `SOX` / `FFMPEG` | `sox`/`ffmpeg` | binary paths |
@@ -167,7 +167,7 @@ npm run test:audio "BlackHole 2ch" 15   # capture 15s, prove drop-free lossless 
 - **“Stream ended” right after starting, without “stream opened by”:** Roon could not fetch the stream. Check the macOS firewall allows node, and that the URL in the log is reachable from the Roon Core (else set `ADVERTISE_HOST`).
 - **Always-on mode stays off after Stop:** intended. Pause and play Apple Music, or save the extension settings, to start it again.
 - **“Port … is in use”:** the background service is running. Stop it with `launchctl bootout gui/$(id -u)/com.diro.mac2roon`.
-- **Stream won’t start:** try `CONTAINER=flac npm start`.
+- **Stream won’t start:** run `npm run diagnose:play` to see which sources your Roon Core accepts.
 - **Wrong artwork or none:** Roon doesn’t render artwork for audioinput sources (known); the iTunes match may also miss for obscure/classical titles. Set `ITUNES_COUNTRY` to your region.
 - **Pressed Stop in Roon and it switched to another album:** expected — Roon reverts a stopped live source to its own queue. Press play in Apple Music to return to the Mac source.
 

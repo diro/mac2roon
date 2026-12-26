@@ -7,18 +7,21 @@ import http from "node:http";
 import RoonApi from "node-roon-api";
 import RoonApiAudioInput from "node-roon-api-audioinput";
 import RoonApiTransport from "node-roon-api-transport";
-import { cfg } from "../src/config.mjs";
+import { cfg, CONTENT_TYPES } from "../src/config.mjs";
 import { sleep } from "../src/util.mjs";
 
 const RADIO = "http://ice1.somafm.com/groovesalad-128-mp3";
 const SECONDS = 8;
 const TESTS = [
   { name: "public internet radio", url: RADIO, length: false },
-  { name: "Mac: live Ogg FLAC (what mac2roon sends)", path: "live.ogg" },
+  { name: "Mac: live Ogg FLAC (as mac2roon 2.0 sent it)", path: "live.ogg" },
   { name: "Mac: live Ogg FLAC, no track length", path: "live.ogg", length: false },
   { name: "Mac: live Ogg FLAC, no transport controls", path: "live.ogg", length: false, controls: false },
   { name: "Mac: live FLAC", path: "live.flac", length: false },
   { name: "Mac: 20 s WAV file", path: "file.wav", type: "track" },
+  { name: "Mac: live FLAC as a track", path: "live.flac", type: "track", length: false },
+  { name: "Mac: live WAV as a track", path: "live.wav", type: "track", length: false },
+  { name: "Mac: live Ogg FLAC as a track", path: "live.ogg", type: "track", length: false },
 ];
 
 let requests = [];
@@ -40,10 +43,11 @@ const server = http.createServer((req, res) => {
     }
     return res.end(req.method === "HEAD" ? undefined : b);
   }
-  const format = file.endsWith("flac") ? "flac" : "ogg";
-  res.writeHead(200, { "Content-Type": format === "flac" ? "audio/flac" : "application/ogg" });
+  const format = file.split(".").pop();
+  if (!(format in CONTENT_TYPES)) return res.writeHead(404).end();
+  res.writeHead(200, { "Content-Type": CONTENT_TYPES[format], ...(format === "wav" && { "Content-Length": 0xffffffff }) });
   if (req.method === "HEAD") return res.end();
-  const ff = spawn(cfg.ffmpeg, ["-v", "error", "-re", ...TONE, "-c:a", "flac", "-flush_packets", "1", "-f", format, "pipe:1"], {
+  const ff = spawn(cfg.ffmpeg, ["-v", "error", "-re", ...TONE, "-c:a", format === "wav" ? "pcm_s16le" : "flac", "-flush_packets", "1", "-f", format, "pipe:1"], {
     stdio: ["ignore", "pipe", "ignore"],
   });
   ff.on("error", () => res.end());

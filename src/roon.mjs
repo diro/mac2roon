@@ -45,6 +45,10 @@ const V = {
   restartCount: 0,
   restartTimer: null,
   stableTimer: null, // clears restartCount once a stream has lasted
+  format: 0, // index into cfg.formats
+  formatProven: false, // that format has played for a while on this Core
+  playTimer: null, // no "Playing" from Roon in time
+  tapWaiting: false, // the tap is waiting for the user to allow recording
   gaveUpOn: undefined, // track id playing when restarts ran out
   sessionGen: 0, // like playGen, for begin_session callbacks
   userStopped: false, // Stop pressed in Roon: stay off until Music is played again
@@ -54,6 +58,7 @@ const V = {
 };
 
 const READ_FAILS_MAX = 5;
+const PLAY_TIMEOUT = 15000;
 
 let settings = {};
 let svcStatus;
@@ -167,12 +172,12 @@ function buildInfo(np) {
   const album = np?.album || "";
   const info = {
     is_seek_allowed: false, // live capture — seeking is meaningless
-    is_pause_allowed: true,
+    is_pause_allowed: false, // a paused live stream can only fall behind
     one_line: { line1: artist ? `${title} — ${artist}` : title },
     two_line: { line1: title, line2: artist || album },
     three_line: { line1: title, line2: artist, line3: album },
   };
-  if (np?.durationSec) info.length = np.durationSec;
+  // No length: this is one endless stream, and Roon could stop when it is up.
   return info;
 }
 
@@ -207,7 +212,7 @@ async function withArtwork(info, np) {
   return info;
 }
 
-// Start playback ONCE per session with a CONSTANT "channel" track_id. The
+// Start playback ONCE per session with a CONSTANT track_id. The
 // media_url is a single continuous capture, so we never re-play on track change
 // (that tears the stream down and crackles). Metadata changes go through
 // update_track_info() against this same track_id.
@@ -217,12 +222,21 @@ async function startPlay(np) {
   const info = buildInfo(np); // no artwork yet: looking it up would delay the audio
   V.lastTrackId = np?.trackId || null;
   const gen = ++V.playGen;
+  const format = cfg.formats[V.format];
+  log.info(`offering Roon a ${format.type}: ${streamUrl(format.container)}`);
+  const checkPlaying = () => {
+    if (gen !== V.playGen) return;
+    if (V.tapWaiting) V.playTimer = setTimeout(checkPlaying, PLAY_TIMEOUT);
+    else streamFailed("no playback");
+  };
+  clearTimeout(V.playTimer);
+  V.playTimer = setTimeout(checkPlaying, PLAY_TIMEOUT);
   svcAudioInput.play(
     {
       session_id: V.sessionId,
-      type: "channel",
+      type: format.type,
       slot: "play",
-      media_url: streamUrl(),
+      media_url: streamUrl(format.container),
       track_id: V.channelTrackId,
       info,
     },
@@ -291,9 +305,6 @@ async function startStreaming() {
       if (msg === "SessionBegan") {
         V.sessionId = body.session_id;
         V.streaming = true;
-        clearTimeout(V.stableTimer);
-        V.stableTimer = setTimeout(() => (V.restartCount = 0), 30000);
-
         // Enable prev/next buttons. NOTE: the published example disables these,
         // so the exact INBOUND message names for next/prev aren't documented.
         // We enable them and log every inbound message (see play cb) to confirm
@@ -328,6 +339,9 @@ function onPlayMessage(m, b, gen) {
   switch (name) {
     case "Playing":
       if (stale) break;
+      clearTimeout(V.playTimer);
+      clearTimeout(V.stableTimer);
+      V.stableTimer = setTimeout(streamStable, 30000);
       status("Playing…");
       if (V.roonPaused) {
         V.roonPaused = false;
@@ -353,8 +367,7 @@ function onPlayMessage(m, b, gen) {
     case "EndedNaturally":
     case "MediaError":
       if (stale) break; // a replaced track ending is expected, not an error
-      log.warn(`Stream ended (${name}).`, b ? JSON.stringify(b) : "");
-      scheduleRestart();
+      streamFailed(name, b);
       break;
     case "ZoneNotFound":
     case "ZoneLost":
@@ -377,14 +390,38 @@ function onPlayMessage(m, b, gen) {
   }
 }
 
+function streamStable() {
+  V.restartCount = 0;
+  if (V.formatProven) return;
+  V.formatProven = true;
+  const { type, container } = cfg.formats[V.format];
+  log.info(`this Roon Core plays ${container} as a ${type}; remembering that`);
+  V.roon.save_config("stream_format", { type, container });
+}
+
+// The stream ended by itself or never began. Until some format has proven itself,
+// try the next one straight away; after that it is an ordinary error.
+function streamFailed(why, body) {
+  log.warn(`Stream ended (${why}).`, body ? JSON.stringify(body) : "");
+  if (!V.formatProven) {
+    V.format = (V.format + 1) % cfg.formats.length;
+    if (V.format !== 0) {
+      stopStreaming();
+      evaluate(true);
+      return;
+    }
+  }
+  scheduleRestart();
+}
+
 function scheduleRestart() {
-  clearTimeout(V.stableTimer);
   stopStreaming(); // the media ended but the session may still be open
   if (V.restartTimer) return;
   if (V.restartCount >= 5) {
     log.error("Too many stream restarts — giving up until next track/playback.");
     status("Stream error — check logs", true);
     V.gaveUpOn = V.lastTrackId ?? "";
+    V.formatProven = false; // e.g. after a Roon update: look for one that works
     return;
   }
   const delay = Math.min(1000 * 2 ** V.restartCount, 15000);
@@ -400,6 +437,8 @@ async function stopStreaming() {
   V.playGen++; // late messages about this session must not trigger a restart
   V.sessionGen++;
   V.starting = false;
+  clearTimeout(V.playTimer);
+  clearTimeout(V.stableTimer);
   if (V.session) {
     try {
       V.session.end_session(() => {});
@@ -440,6 +479,7 @@ async function checkRate() {
 
 // Events from the process-tap helper (see native/mac2roon-tap.m).
 async function handleTapEvent(e) {
+  V.tapWaiting = e.event === "authorizing";
   switch (e.event) {
     case "restart": // output device, sample rate or Music.app changed
       if (!V.streaming) return;
@@ -617,6 +657,12 @@ export async function initRoon() {
       stream_mode: "follow",
       artwork: "off",
     };
+  const known = V.roon.load_config("stream_format");
+  const index = cfg.formats.findIndex((f) => f.type === known?.type && f.container === known?.container);
+  if (index >= 0) {
+    V.format = index;
+    V.formatProven = true;
+  }
   // Default/migrate the capture device to a detected one (e.g. BlackHole).
   if (!settings.device_name && defaultDevice) settings.device_name = defaultDevice;
   if (settings.device_name) setCaptureDevice(settings.device_name);

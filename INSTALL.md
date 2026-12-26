@@ -158,7 +158,7 @@ tail -f /tmp/mac2roon.out               # logs
 - **No now-playing / can't read track**: System Settings → Privacy & Security → Automation → allow control of "Music". Under the service, stop it first (`launchctl bootout gui/$(id -u)/com.diro.mac2roon`), run `npm start` from a terminal to (re)grant it, then run `install-service.sh` again.
 - **"Please configure zone / device"**: set both in the extension Settings.
 - **Silent zone**: confirm BlackHole is the system output and Apple Music is playing, and that Privacy & Security → Microphone allows it.
-- **Stream won't start**: try `CONTAINER=flac npm start`.
+- **Stream won't start**: run `npm run diagnose:play` to see which sources your Roon Core accepts.
 - **Pressed Stop in Roon and it jumped to another album**: expected — Roon reverts a stopped live source to its own queue. Press play in Apple Music to return to the Mac source.
 - **No artwork**: Roon doesn't render per-track artwork for this source type (known platform limit).
 
@@ -170,7 +170,7 @@ tail -f /tmp/mac2roon.out               # logs
 |---|---|---|
 | `PORT` | `4747` | HTTP stream port |
 | `ADVERTISE_HOST` | auto LAN IP | host in the URL handed to Roon (override if autodetect is wrong) |
-| `CONTAINER` | `ogg` | `ogg` (Ogg-FLAC) or `flac` |
+| `CONTAINER` | auto | Only offer Roon `flac`, `wav` or `ogg`; by default the first one that plays is remembered |
 | `ITUNES_COUNTRY` | `US` | iTunes storefront for the artwork fallback (e.g. `TW`, `JP`) |
 | `POLL_MS` | `700` | Music.app poll interval (ms) |
 | `LOG_LEVEL` | `info` | `debug` prints the Roon protocol trace |

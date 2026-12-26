@@ -160,7 +160,7 @@ tail -f /tmp/mac2roon.out               # 看 log
 - **沒有現正播放/讀不到歌名**:到「系統設定 → 隱私權與安全性 → 自動化」允許控制「音樂」;裝成服務後若失效,先用 `launchctl bootout gui/$(id -u)/com.diro.mac2roon` 停掉服務,從終端機跑 `npm start` 授權,再重跑 `install-service.sh`。
 - **顯示 Please configure zone / device**:到擴充功能 Settings 把 zone 和裝置都選好。
 - **zone 沒聲音**:確認系統輸出是 BlackHole、且 Apple Music 正在播;也檢查「隱私權與安全性 → 麥克風」有沒有允許。
-- **串流起不來**:試 `CONTAINER=flac npm start`。
+- **串流起不來**:執行 `npm run diagnose:play`,看你的 Roon 能播哪些來源。
 - **在 Roon 按停止後跳到別的專輯**:正常——Roon 會把停掉的即時來源退回它自己的佇列。回到 Mac 來源請在 Apple Music 按播放。
 - **沒有封面**:Roon 對這類來源不顯示逐曲封面(已知平台限制)。
 
@@ -172,7 +172,7 @@ tail -f /tmp/mac2roon.out               # 看 log
 |---|---|---|
 | `PORT` | `4747` | HTTP 串流埠 |
 | `ADVERTISE_HOST` | 自動偵測區網 IP | 交給 Roon 的網址主機(自動偵測錯誤時手動指定) |
-| `CONTAINER` | `ogg` | `ogg`(Ogg-FLAC)或 `flac` |
+| `CONTAINER` | 自動 | 限定用 `flac`、`wav` 或 `ogg`;預設會自動試到能播的格式並記住 |
 | `ITUNES_COUNTRY` | `US` | 封面備援的 iTunes 商店地區(例如 `TW`) |
 | `POLL_MS` | `700` | Music.app 輪詢間隔(毫秒) |
 | `LOG_LEVEL` | `info` | `debug` 會印 Roon 協定細節 |

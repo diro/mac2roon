@@ -41,15 +41,20 @@ test("default device is never a microphone", () => {
   assert.equal(pickDefault([mic, { name: TAP_DEVICE }, { name: "BlackHole 2ch" }]), "BlackHole 2ch");
 });
 
-test("tap -> FLAC -> HTTP is bit-exact at 24/96", { skip: !has("ffmpeg") && "no ffmpeg" }, async () => {
+for (const container of ["flac", "wav", "ogg"])
+test(`tap -> ${container} -> HTTP is bit-exact at 24/96`, { skip: !has("ffmpeg") && "no ffmpeg" }, async () => {
   const events = [];
   server.setTapOptions({ allApps: true, onEvent: (e) => events.push(e) });
   server.setCaptureDevice(TAP_DEVICE);
   const http = await server.startAudioServer();
   try {
-    assert.equal((await fetch("http://127.0.0.1:47471/stream.ogg")).status, 403); // no key, no audio
-    const res = await fetch(streamUrl().replace(/\/\/[^:]+/, "//127.0.0.1"));
-    const flac = Buffer.from(await res.arrayBuffer());
+    assert.equal((await fetch("http://127.0.0.1:47471/stream.ogg", { headers: { connection: "close" } })).status, 403); // no key, no audio
+    const res = await fetch(streamUrl(container).replace(/\/\/[^:]+/, "//127.0.0.1"));
+    const chunks = [];
+    try {
+      for await (const c of res.body) chunks.push(c);
+    } catch {} // the WAV promises more bytes than the fake helper ever sends
+    const flac = Buffer.concat(chunks);
     const pcm = execFileSync("ffmpeg", ["-v", "error", "-i", "pipe:0", "-f", "s24le", "-c:a", "pcm_s24le", "pipe:1"], {
       input: flac,
       maxBuffer: 1 << 26,
@@ -61,5 +66,6 @@ test("tap -> FLAC -> HTTP is bit-exact at 24/96", { skip: !has("ffmpeg") && "no 
     assert.deepEqual(events[0].args, ["--all"]);
   } finally {
     http.close();
+    http.closeAllConnections(); // the next test reuses the port
   }
 });

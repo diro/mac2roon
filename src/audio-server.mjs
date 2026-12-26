@@ -1,5 +1,5 @@
 // HTTP server that Roon pulls from:
-//   GET /<key>/stream.ogg (or .flac)   -> live, lossless FLAC of captured audio
+//   GET /<key>/stream.{flac,wav,ogg}   -> live, lossless FLAC of captured audio
 //   GET /<key>/art?v=<token>           -> current track artwork (set by roon.mjs)
 //   GET /health                        -> "ok"
 //
@@ -9,7 +9,7 @@
 // bit-perfect as long as the device/Music.app rate matches cfg.sampleRate.
 import http from "node:http";
 import { spawn } from "node:child_process";
-import { accessKey, cfg, streamPath, streamContentType } from "./config.mjs";
+import { accessKey, cfg, CONTENT_TYPES } from "./config.mjs";
 import { makeLogger } from "./util.mjs";
 import { TAP_DEVICE, spawnTap } from "./tap.mjs";
 
@@ -40,7 +40,7 @@ export function setArtwork(buffer, contentType) {
 // FLAC (Ogg or raw) on stdout. We never resample, so the device's native rate
 // flows straight through (bit-perfect). With TAP_DEVICE the process-tap helper
 // takes sox's place and writes the same kind of WAV.
-function spawnCapture() {
+function spawnCapture(container) {
   if (!captureDeviceName) {
     throw new Error("capture device not configured");
   }
@@ -68,14 +68,13 @@ function spawnCapture() {
       "0",
       "-i",
       "pipe:0",
-      "-c:a",
-      "flac",
-      "-compression_level",
-      "0", // lowest CPU/latency jitter; still lossless
+      ...(container === "wav"
+        ? ["-c:a", "pcm_s24le"]
+        : ["-c:a", "flac", "-compression_level", "0"]), // lowest CPU/latency jitter; still lossless
       "-flush_packets",
       "1",
       "-f",
-      cfg.container === "flac" ? "flac" : "ogg",
+      container,
       "pipe:1",
     ],
     { stdio: ["pipe", "pipe", "pipe"] }
@@ -130,22 +129,30 @@ function spawnCapture() {
   return pair;
 }
 
-function handleStream(req, res) {
+function handleStream(req, res, container) {
+  const headers = {
+    "Content-Type": CONTENT_TYPES[container],
+    "Cache-Control": "no-cache, no-store",
+    Connection: "close",
+    // WAV readers expect a length, so claim the most the format allows (hours).
+    // Otherwise none: a chunked, endless stream.
+    ...(container === "wav" && { "Content-Length": 0xffffffff }),
+  };
+  if (req.method === "HEAD") {
+    res.writeHead(200, headers);
+    res.end();
+    return;
+  }
   let pair;
   try {
-    pair = spawnCapture();
+    pair = spawnCapture(container);
   } catch (e) {
     res.writeHead(503, { "Content-Type": "text/plain" });
     res.end(`capture not ready: ${e.message}`);
     return;
   }
-  res.writeHead(200, {
-    "Content-Type": streamContentType(),
-    "Cache-Control": "no-cache, no-store",
-    Connection: "close",
-    // No Content-Length => chunked/streaming, i.e. an endless "radio" stream.
-  });
-  log.info(`stream opened by ${req.socket.remoteAddress} (${captureDeviceName})`);
+  res.writeHead(200, headers);
+  log.info(`stream opened by ${req.socket.remoteAddress} (${captureDeviceName}, ${container})`);
 
   pair.ff.stdout.pipe(res);
   pair.ff.stdout.on("error", () => {});
@@ -181,6 +188,7 @@ function handleArt(req, res) {
 export function startAudioServer() {
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, "http://localhost");
+    const container = url.pathname.match(/\/stream\.(\w+)$/)?.[1];
     if (url.pathname === "/health") {
       res.writeHead(200, { "Content-Type": "text/plain" });
       res.end("ok");
@@ -188,8 +196,8 @@ export function startAudioServer() {
       log.warn(`refused ${req.method} from ${req.socket.remoteAddress}: missing or old access key`);
       res.writeHead(403, { "Content-Type": "text/plain" });
       res.end("forbidden");
-    } else if (url.pathname === `/${accessKey}${streamPath()}`) {
-      handleStream(req, res);
+    } else if (container in CONTENT_TYPES) {
+      handleStream(req, res, container);
     } else if (url.pathname === `/${accessKey}/art`) {
       handleArt(req, res);
     } else {
@@ -203,7 +211,7 @@ export function startAudioServer() {
   return new Promise((resolve, reject) => {
     server.on("error", reject);
     server.listen(cfg.port, cfg.bindHost, () => {
-      log.info(`HTTP server on ${cfg.bindHost}:${cfg.port}  stream=${streamPath()}`);
+      log.info(`HTTP server on ${cfg.bindHost}:${cfg.port}`);
       resolve(server);
     });
   });
