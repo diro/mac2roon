@@ -125,4 +125,28 @@ static inline const char *m2r_stats_grid(const m2r_stats *s) {
   return "off-grid";
 }
 
+// If a constant gain (volume, Sound Check) was applied to integer samples, all
+// of them are still multiples of one step, just not a power of two. Returns that
+// step, or 0 if there is none (resampling, EQ, lossy decoding, dither).
+static inline double m2r_find_step(const float *x, size_t n) {
+  double min = 0;
+  for (size_t i = 0; i < n; i++) {
+    double a = fabs((double)x[i]);
+    if (a > 0 && (min == 0 || a < min)) min = a;
+  }
+  if (min == 0) return 0;
+  for (int m = 1; m <= 16; m++) { // the smallest sample may be step * m
+    double step = min / m;
+    size_t seen = 0, hit = 0;
+    for (size_t i = 0; i < n; i++) {
+      double k = fabs((double)x[i]) / step;
+      if (k < 0.5 || k > 4096) continue; // beyond this, float rounding blurs it
+      seen++;
+      if (fabs(k - rint(k)) < 0.02) hit++;
+    }
+    if (seen >= 200 && hit >= seen * 0.99) return step;
+  }
+  return 0;
+}
+
 #endif

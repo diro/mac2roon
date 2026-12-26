@@ -65,6 +65,9 @@ How to read `probe:tap`:
   something altered them: volume below 100%, EQ, Sound Check, Atmos, a sample-rate
   mismatch, or a lossy track. `silent` means no permission or nothing playing.
 
+If it says `off-grid`, `npm run verify:tap` tells the tap and Music apart: it first
+plays a known quiet noise signal through the tap, then measures Music.
+
 The capture runs at the output device's sample rate, so matching each track's rate
 still needs LosslessSwitcher, and the output device must support that rate. On a
 rate or output-device change the stream restarts by itself.

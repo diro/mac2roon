@@ -348,6 +348,9 @@ int main(int argc, char **argv) {
     static float samples[CHUNK];
     static uint8_t pcm[CHUNK * 3];
     m2r_stats stats = {0};
+    const size_t keepMax = probe > 0 ? (size_t)(rate * channels * (probe + 1)) : 0;
+    float *keep = keepMax ? malloc(keepMax * sizeof(float)) : NULL;
+    size_t kept = 0;
     uint64_t total = 0, firstTotal = 0, reportedDrops = 0;
     double firstData = 0;
     bool heard = false, warned = false;
@@ -362,6 +365,9 @@ int main(int argc, char **argv) {
         }
         if (probe > 0) {
           m2r_stats_add(&stats, samples, n);
+          size_t take = keep && n <= keepMax - kept ? n : 0;
+          if (take) memcpy(keep + kept, samples, take * sizeof(float));
+          kept += take;
         } else {
           for (size_t i = 0; i < n; i++) m2r_put_s24(pcm + i * 3, m2r_f32_to_s24(samples[i]));
           writeAll(pcm, n * 3);
@@ -400,6 +406,8 @@ int main(int argc, char **argv) {
           @"droppedFrames" : @(drops),
           @"peak" : @(stats.peak),
           @"grid" : @(m2r_stats_grid(&stats)),
+          @"offGridPercent" : @(stats.nonzero ? 100.0 * (double)stats.off24 / (double)stats.nonzero : 0.0),
+          @"step" : @(keep ? m2r_find_step(keep, kept) * 8388608.0 : 0.0), // in 24-bit units
         });
         quit(0);
       }

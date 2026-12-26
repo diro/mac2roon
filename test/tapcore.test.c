@@ -37,6 +37,18 @@ int main(void) {
   assert(!strcmp(m2r_stats_grid(&a), "16-bit") && !strcmp(m2r_stats_grid(&b), "24-bit"));
   assert(!strcmp(m2r_stats_grid(&c), "off-grid") && !strcmp(m2r_stats_grid(&d), "silent"));
 
+  // Gain detection: scaled integers share a step, filtered ones don't.
+  enum { N = 200000 };
+  float *sig = malloc(N * sizeof(float));
+  uint32_t seed = 1;
+  for (int i = 0; i < N; i++) sig[i] = (float)((int32_t)((seed = seed * 1664525u + 1013904223u) >> 14) - 131072) / 8388608.0f;
+  assert(fabs(m2r_find_step(sig, N) * 8388608.0 - 1.0) < 1e-3);
+  for (int i = 0; i < N; i++) sig[i] *= 0.7313f;
+  assert(fabs(m2r_find_step(sig, N) * 8388608.0 - 0.7313) < 1e-3);
+  for (int i = N - 1; i > 0; i--) sig[i] = sig[i] * 0.61803f + sig[i - 1] * 0.31415f;
+  assert(m2r_find_step(sig, N) == 0);
+  free(sig);
+
   // Ring: a write that does not fit is refused whole, then order holds across
   // threads and wrap-around.
   assert(m2r_ring_init(&ring, 4096));
