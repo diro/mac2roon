@@ -400,7 +400,7 @@ function onPlayMessage(m, b, gen) {
       V.stableTimer = setTimeout(streamStable, 30000);
       enableSkipButtons(); // again: starting a track may have reset them
       status("Playing…");
-      latency.forget();
+      log.debug("Roon: Playing");
       if (V.roonPaused) {
         V.roonPaused = false;
         latency.paused(false);

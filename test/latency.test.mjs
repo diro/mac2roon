@@ -18,7 +18,7 @@ function wavHeader() {
   return h;
 }
 
-async function simulate({ prebuffer, seconds, script = () => {}, starveAt }) {
+async function simulate({ prebuffer, seconds, script = () => {}, starveAt, patience = 2 }) {
   const gate = new Gate();
   const got = []; // samples Roon received
   let head = true;
@@ -38,6 +38,7 @@ async function simulate({ prebuffer, seconds, script = () => {}, starveAt }) {
   lat.reset(gate);
   gate.write(wavHeader());
   const t0 = performance.now();
+  let arrived = t0, had = 0;
   let made = 0, pos = 0, started = false, last = t0, gaps = 0, tick = 0;
   const log = [];
   while (performance.now() - t0 < seconds * 1000) {
@@ -48,6 +49,8 @@ async function simulate({ prebuffer, seconds, script = () => {}, starveAt }) {
     made += due;
     // odd-sized pieces, as from a pipe
     gate.write(b.subarray(0, 13)); gate.write(b.subarray(13));
+    if (got.length > had) (had = got.length), (arrived = now);
+    if (started && now - arrived > patience * 1000) { gaps++; started = false; prebuffer = got.length / RATE + 2; } // gave up waiting
     if (!started && got.length >= prebuffer * RATE) started = true;
     else if (started) {
       pos += ((now - last) / 1000) * RATE;
@@ -62,7 +65,7 @@ async function simulate({ prebuffer, seconds, script = () => {}, starveAt }) {
 }
 
 test("catches up to under a second without losing or repeating any audio", async () => {
-  const r = await simulate({ prebuffer: 4, seconds: 16 });
+  const r = await simulate({ prebuffer: 4, seconds: 26 });
   const sound = r.got.filter((v) => v !== 0);
   sound.forEach((v, i) => assert.equal(v, i + 1));
   assert.ok(r.got.length - sound.length < RATE * 0.05, "audible pause left in the stream");

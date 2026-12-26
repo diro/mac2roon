@@ -2,13 +2,17 @@
 //
 // Roon buffers some seconds before it starts and then stays that far behind for
 // good. Once it is playing we pause Apple Music (already muted on the Mac) and
-// withhold the silence, so Roon plays from its buffer until only `target` seconds
-// are left, then resume. Nothing is cut from the song: the pause is never heard.
+// withhold the silence, so Roon plays from its buffer, then resume; a few times
+// over, until only `target` seconds are left. Nothing is cut from the song: the pause is never heard.
 import { makeLogger, sleep } from "./util.mjs";
 
 const log = makeLogger("latency");
 const SLACK = 0.3; // don't bother below this
 const SAMPLES = 4;
+// Catch up in steps: a Core that receives nothing for about 3 s stops and refills
+// its buffer, which is audible and undoes most of the gain.
+const STEP = 1.2;
+const MAX_TRIMS = 15;
 const RESUME = 0.25; // Music needs about this long to start again
 const MAX_TARGET = 3;
 const MAX_BEHIND = 30; // more than this is not a buffer but a misread position
@@ -71,7 +75,7 @@ export class Latency {
       this.onTarget(this.target);
       this.trims = 0;
     }
-    if (behind > this.target + SLACK && this.trims < 4 && this.canPause()) await this.trim(behind);
+    if (behind > this.target + SLACK && this.trims < MAX_TRIMS && this.canPause()) await this.trim(behind);
     else if (!this.settled && behind <= this.target + SLACK) this.settle(behind);
   }
 
@@ -86,13 +90,15 @@ export class Latency {
     this.busy = true;
     this.trims++;
     this.settled = false;
-    log.info(`Roon is ${behind.toFixed(1)} s behind; catching up to ${this.target} s`);
+    if (this.trims === 1) log.info(`Roon is ${behind.toFixed(1)} s behind; catching up to ${this.target} s in small steps`);
+    else log.debug(`${behind.toFixed(1)} s behind`);
+    const goal = Math.max(this.target, behind - STEP) + RESUME;
     const current = () => this.run === run && gate.mode === "skip-silence";
     gate.mode = "skip-silence";
     try {
       if (!(await this.music.pause())) return;
-      const deadline = Date.now() + (behind + 2) * 1000;
-      while (current() && this.behind() > this.target + RESUME && Date.now() < deadline) await sleep(20);
+      const deadline = Date.now() + (STEP + 1) * 1000;
+      while (current() && this.behind() > goal && Date.now() < deadline) await sleep(20);
       if (!current()) return; // stopped or paused meanwhile: leave Music as it is
       const resumed = Date.now();
       await this.music.play();
