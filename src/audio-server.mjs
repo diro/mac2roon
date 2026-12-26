@@ -198,6 +198,8 @@ export function startAudioServer() {
     }
   });
 
+  server.on("connection", (c) => log.debug(`connection from ${c.remoteAddress}`));
+
   return new Promise((resolve, reject) => {
     server.on("error", reject);
     server.listen(cfg.port, cfg.bindHost, () => {
