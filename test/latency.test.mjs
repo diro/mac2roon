@@ -89,15 +89,22 @@ test("nothing queues up while Roon is paused, and Music isn't restarted", async 
   assert.equal(gate.sent, 110);
 });
 
-test("keeps more in reserve after Roon runs dry", async () => {
-  const lat = new Latency({ target: 0.7, music: { pause: async () => false }, canPause: () => false });
-  const gate = { rate: 1, seconds: 0, mode: "pass" };
-  lat.reset(gate);
-  lat.settled = true;
-  // The position keeps creeping up, but far more audio is now waiting behind it.
-  const at = (position, behind) => ((gate.seconds = position + behind), lat.position(position));
-  for (let i = 0; i < 5; i++) await at(10, 0.7);
-  for (let i = 0; i < 5; i++) await at(10, 2.7);
+test("keeps more in reserve after Roon runs dry", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1e12 });
+  const lat = new Latency({ target: 0.7, music: {}, canPause: () => false });
+  lat.reset({ rate: 1, mode: "pass", get seconds() { return (Date.now() - 1e12) / 1000; } });
+  let position = -0.7;
+  const play = async (seconds) => {
+    for (let i = 0; i < seconds; i++) {
+      t.mock.timers.tick(1000);
+      await lat.position((position += 1));
+    }
+  };
+  await play(8);
+  assert.equal(lat.settled, true);
+  assert.equal(lat.target, 0.7);
+  t.mock.timers.tick(2000); // silence: Roon stands still while audio keeps coming
+  await play(8);
   assert.equal(lat.target, 1);
 });
 
