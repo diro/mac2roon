@@ -37,6 +37,9 @@ const V = {
   session: null, // { session_id, end_session() }
   sessionId: null,
   streaming: false,
+  enabled: true, // the switch in the Mac's menu bar
+  statusText: "",
+  statusError: false,
   starting: false, // re-entrancy guard: begin_session is async; poll fires every pollMs
   playGen: 0, // generation counter so a superseded play()'s callbacks go stale
   streamRate: null, // device rate the current stream opened at (for bit-perfect rate-follow)
@@ -71,8 +74,36 @@ let svcAudioInput; // core.services.RoonApiAudioInput
 let svcTransport; // core.services.RoonApiTransport
 
 function status(text, isError = false) {
+  V.statusText = text;
+  V.statusError = isError;
   if (svcStatus) svcStatus.set_status(text, isError);
 }
+
+// The on/off switch (see control.mjs). Off, Apple Music plays on the Mac and the
+// zone is left alone; Music itself keeps playing either way.
+export const control = {
+  state: () => ({
+    enabled: V.enabled,
+    streaming: V.streaming,
+    paired: !!V.core,
+    zone: V.currentZone?.display_name ?? null,
+    status: V.statusText,
+    error: V.statusError,
+  }),
+  async setEnabled(on) {
+    if (on === V.enabled) return;
+    V.enabled = on;
+    V.roon.save_config("enabled", on);
+    log.info(on ? "switched on" : "switched off: Apple Music plays on this Mac");
+    clearTimeout(V.restartTimer);
+    V.restartTimer = null;
+    V.restartCount = 0;
+    V.gaveUpOn = undefined;
+    V.userStopped = false;
+    if (!on && (V.streaming || V.starting)) await stopStreaming();
+    evaluate().catch((e) => log.error("evaluate:", e.message)); // don't keep the menu waiting
+  },
+};
 
 // ---- settings / zone -------------------------------------------------------
 
@@ -270,7 +301,7 @@ async function startStreaming() {
   // Guard re-entrancy: V.streaming only flips true inside the async
   // SessionBegan callback, so without V.starting a poll tick could fire a
   // second begin_session in the gap.
-  if (V.streaming || V.starting) return;
+  if (!V.enabled || V.streaming || V.starting) return; // may have changed while Music was read
   if (V.restartTimer) return; // a retry is scheduled; a poll already under way must not jump it
   if (!V.core || !V.currentZone) {
     status("Please configure zone & device", true);
@@ -588,6 +619,12 @@ async function evaluate(force = false) {
     return;
   }
 
+  if (!V.enabled) {
+    if (V.streaming) await stopStreaming();
+    status("Off (switched off on the Mac)");
+    return;
+  }
+
   // Waiting to retry after a stream error: let the timer (force) do it.
   if (V.restartTimer && !force) return;
 
@@ -725,6 +762,7 @@ export async function initRoon() {
       stream_mode: "follow",
       artwork: "off",
     };
+  V.enabled = V.roon.load_config("enabled") !== false;
   const known = V.roon.load_config("stream_format");
   // FLAC may have been remembered when it was still tried first; give WAV a chance.
   const index = cfg.formats.findIndex((f) => f.type === known?.type && f.container === known?.container && known?.v === 2);

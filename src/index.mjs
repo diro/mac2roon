@@ -2,8 +2,8 @@
 // mac2roon — entrypoint.
 // Starts the HTTP audio server, then the Roon extension. Wire-up details live
 // in audio-server.mjs and roon.mjs.
-import { startAudioServer } from "./audio-server.mjs";
-import { initRoon, shutdownRoon } from "./roon.mjs";
+import { setControl, startAudioServer } from "./audio-server.mjs";
+import { control, initRoon, shutdownRoon } from "./roon.mjs";
 import { cfg } from "./config.mjs";
 import { makeLogger } from "./util.mjs";
 
@@ -13,6 +13,7 @@ async function main() {
   log.info(`mac2roon ${cfg.extension.display_version} starting`);
   await startAudioServer();
   await initRoon();
+  setControl(control);
 }
 
 let shuttingDown = false;

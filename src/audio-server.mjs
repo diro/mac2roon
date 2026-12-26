@@ -11,6 +11,7 @@ import http from "node:http";
 import { spawn } from "node:child_process";
 import { accessKey, cfg, CONTENT_TYPES } from "./config.mjs";
 import { makeLogger } from "./util.mjs";
+import { handleControl } from "./control.mjs";
 import { Gate } from "./gate.mjs";
 import { TAP_DEVICE, spawnTap } from "./tap.mjs";
 
@@ -19,6 +20,7 @@ const log = makeLogger("audio");
 let currentArt = null; // { buffer, contentType }
 let captureDeviceName = null; // CoreAudio device name (sox) or TAP_DEVICE, set by roon.mjs
 let tapAllApps = false; // process tap: every app instead of just Apple Music
+let control = null; // on/off switch, set by index.mjs
 let onStream = () => {}; // called with the Gate of each stream Roon opens
 let onTapEvent = () => {}; // process tap events, handled by roon.mjs
 let activeProcs = new Set(); // { sox, ff } pairs
@@ -30,6 +32,9 @@ export function setCaptureDevice(name) {
 export function setTapOptions({ allApps, onEvent }) {
   if (allApps !== undefined) tapAllApps = allApps;
   if (onEvent) onTapEvent = onEvent;
+}
+export function setControl(c) {
+  control = c;
 }
 export function setStreamListener(fn) {
   onStream = fn;
@@ -199,6 +204,11 @@ export function startAudioServer() {
     if (url.pathname === "/health") {
       res.writeHead(200, { "Content-Type": "text/plain" });
       res.end("ok");
+    } else if (url.pathname === "/control") {
+      handleControl(req, res, url, control).catch((e) => {
+        log.error("control:", e.message);
+        res.destroy();
+      });
     } else if (!url.pathname.startsWith(`/${accessKey}/`)) {
       log.warn(`refused ${req.method} from ${req.socket.remoteAddress}: missing or old access key`);
       res.writeHead(403, { "Content-Type": "text/plain" });

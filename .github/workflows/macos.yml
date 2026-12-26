@@ -26,6 +26,14 @@ jobs:
           codesign -dv native/build/mac2roon-tap
           otool -P native/build/mac2roon-tap | grep NSAudioCaptureUsageDescription
           npm run devices
+      - name: Build the menu bar app and switch a stand-in service with it
+        run: |
+          ./scripts/build-menu.sh
+          codesign -dv native/build/mac2roon.app
+          node test/fake-control.mjs 4799 & server=$!
+          sleep 1
+          perl -e 'alarm 30; exec @ARGV' native/build/mac2roon.app/Contents/MacOS/mac2roon --port 4799 --check
+          kill $server
       # Runners have no one to approve the permission prompt, so this only shows
       # how far the real Core Audio calls get. It never fails the build.
       - name: Try the tap (informational)
