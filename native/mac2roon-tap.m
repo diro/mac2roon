@@ -3,6 +3,12 @@
 //
 //   mac2roon-tap [--bundle-id com.apple.Music | --all] [--no-mute] [--probe SECONDS]
 //
+// For measurements (scripts/verify-tap.mjs):
+//   --pid N          tap one process        --dump FILE   save --probe samples as f32
+//   --play FILE      play stereo f32 straight to the output device, then exit
+//   --device-stream  tap the device's own stream instead of a stereo mixdown
+//   --no-subdevice   leave the output device out of the aggregate's device list
+//
 // stdout: WAV audio (or, with --probe, nothing).
 // stderr: one JSON object per line. src/tap.mjs reads these events:
 //   authorizing | started {rate,channels} | audio | no-audio | dropped {frames}
@@ -139,6 +145,54 @@ static NSArray<NSNumber *> *processesFor(NSString *bundleID) {
   return [out sortedArrayUsingSelector:@selector(compare:)];
 }
 
+static NSArray<NSNumber *> *processForPID(pid_t pid) {
+  AudioObjectPropertyAddress a =
+      addr(kAudioHardwarePropertyTranslatePIDToProcessObject, kAudioObjectPropertyScopeGlobal);
+  AudioObjectID obj = kAudioObjectUnknown;
+  UInt32 size = sizeof(obj);
+  AudioObjectGetPropertyData(kAudioObjectSystemObject, &a, sizeof(pid), &pid, &size, &obj);
+  return obj == kAudioObjectUnknown ? @[] : @[ @(obj) ];
+}
+
+// ---- measurement: exact playback -------------------------------------------
+// Writes samples straight into the device's IO buffers, with no player, queue or
+// converter in between, so the tap's input is known exactly.
+static int playFile(NSString *path) {
+  NSData *file = [NSData dataWithContentsOfFile:path];
+  const float *src = file.bytes;
+  const size_t frames = file.length / (2 * sizeof(float));
+  AudioObjectID dev = defaultOutput();
+  static _Atomic size_t pos;
+  static AudioDeviceIOProcID proc;
+  if (!frames) return 1;
+  OSStatus s = AudioDeviceCreateIOProcIDWithBlock(
+      &proc, dev, NULL,
+      ^(const AudioTimeStamp *now, const AudioBufferList *in, const AudioTimeStamp *inTime,
+        AudioBufferList *out, const AudioTimeStamp *outTime) {
+        size_t at = atomic_load(&pos), n = 0;
+        UInt32 channel = 0;
+        for (UInt32 b = 0; b < out->mNumberBuffers; b++) {
+          AudioBuffer *buf = &out->mBuffers[b];
+          if (!buf->mData || !buf->mNumberChannels) continue;
+          float *dst = buf->mData;
+          n = buf->mDataByteSize / sizeof(float) / buf->mNumberChannels;
+          for (size_t i = 0; i < n; i++)
+            for (UInt32 c = 0; c < buf->mNumberChannels; c++)
+              dst[i * buf->mNumberChannels + c] =
+                  channel + c < 2 && at + i < frames ? src[(at + i) * 2 + channel + c] : 0.0f;
+          channel += buf->mNumberChannels;
+        }
+        atomic_store(&pos, at + n);
+      });
+  if (s == noErr) s = AudioDeviceStart(dev, proc);
+  if (s != noErr) fail(@"playback", s);
+  while (atomic_load(&pos) < frames) usleep(20000);
+  usleep(200000);
+  AudioDeviceStop(dev, proc);
+  AudioDeviceDestroyIOProcID(dev, proc);
+  return 0;
+}
+
 // ---- permission identity ---------------------------------------------------
 // macOS attributes a privacy prompt to the "responsible" process: normally the
 // terminal, or node under launchd, neither of which carries our usage text, and
@@ -177,12 +231,19 @@ static void writeAll(const uint8_t *p, size_t n) {
 int main(int argc, char **argv) {
   @autoreleasepool {
     NSString *bundleID = @"com.apple.Music";
-    BOOL all = NO, mute = YES;
+    BOOL all = NO, mute = YES, deviceStream = NO, subDevice = YES;
+    pid_t pid = 0;
+    NSString *dump = nil;
     double probe = 0;
     for (int i = 1; i < argc; i++) {
       NSString *arg = @(argv[i]);
       if ([arg isEqualToString:@"--all"]) all = YES;
       else if ([arg isEqualToString:@"--no-mute"]) mute = NO;
+      else if ([arg isEqualToString:@"--device-stream"]) deviceStream = YES;
+      else if ([arg isEqualToString:@"--no-subdevice"]) subDevice = NO;
+      else if ([arg isEqualToString:@"--pid"] && i + 1 < argc) pid = atoi(argv[++i]);
+      else if ([arg isEqualToString:@"--dump"] && i + 1 < argc) dump = @(argv[++i]);
+      else if ([arg isEqualToString:@"--play"] && i + 1 < argc) return playFile(@(argv[++i]));
       else if ([arg isEqualToString:@"--bundle-id"] && i + 1 < argc) bundleID = @(argv[++i]);
       else if ([arg isEqualToString:@"--probe"] && i + 1 < argc) probe = atof(argv[++i]);
       else {
@@ -211,21 +272,32 @@ int main(int argc, char **argv) {
       dispatch_resume(signals[i]);
     }
 
+    AudioObjectID output = defaultOutput();
+    NSString *outputUID = stringProperty(output, kAudioDevicePropertyDeviceUID);
+    if (!outputUID) {
+      emit(@{@"event" : @"error", @"message" : @"no default output device"});
+      quit(1);
+    }
+
     // 1. What to tap.
     NSArray<NSNumber *> *targets = @[];
     CATapDescription *desc;
     if (all) {
-      desc = [[CATapDescription alloc] initStereoGlobalTapButExcludeProcesses:@[]];
+      desc = deviceStream
+                 ? [[CATapDescription alloc] initExcludingProcesses:@[] andDeviceUID:outputUID withStream:0]
+                 : [[CATapDescription alloc] initStereoGlobalTapButExcludeProcesses:@[]];
     } else {
       for (int i = 0; i < 40 && !targets.count; i++) {
-        targets = processesFor(bundleID);
+        targets = pid ? processForPID(pid) : processesFor(bundleID);
         if (!targets.count) usleep(250000); // app is still opening its audio
       }
       if (!targets.count) {
         emit(@{@"event" : @"error", @"message" : [bundleID stringByAppendingString:@" is not playing audio"]});
         return EXIT_NO_PROCESS;
       }
-      desc = [[CATapDescription alloc] initStereoMixdownOfProcesses:targets];
+      desc = deviceStream
+                 ? [[CATapDescription alloc] initWithProcesses:targets andDeviceUID:outputUID withStream:0]
+                 : [[CATapDescription alloc] initStereoMixdownOfProcesses:targets];
     }
     desc.name = @"mac2roon";
     desc.UUID = [NSUUID UUID];
@@ -238,19 +310,13 @@ int main(int argc, char **argv) {
     if (s != noErr) fail(@"AudioHardwareCreateProcessTap", s);
 
     // 2. Private aggregate: the current output is the clock, the tap the input.
-    AudioObjectID output = defaultOutput();
-    NSString *outputUID = stringProperty(output, kAudioDevicePropertyDeviceUID);
-    if (!outputUID) {
-      emit(@{@"event" : @"error", @"message" : @"no default output device"});
-      quit(1);
-    }
     NSDictionary *spec = @{
       @(kAudioAggregateDeviceNameKey) : @"mac2roon",
       @(kAudioAggregateDeviceUIDKey) : [NSUUID UUID].UUIDString,
       @(kAudioAggregateDeviceIsPrivateKey) : @YES,
       @(kAudioAggregateDeviceIsStackedKey) : @NO,
       @(kAudioAggregateDeviceMainSubDeviceKey) : outputUID,
-      @(kAudioAggregateDeviceSubDeviceListKey) : @[ @{@(kAudioSubDeviceUIDKey) : outputUID} ],
+      @(kAudioAggregateDeviceSubDeviceListKey) : subDevice ? @[ @{@(kAudioSubDeviceUIDKey) : outputUID} ] : @[],
       // NO: run even while the app is paused, so Roon's stream never stalls.
       @(kAudioAggregateDeviceTapAutoStartKey) : @NO,
       // Drift compensation resamples. The app plays on this same device, so the
@@ -327,7 +393,7 @@ int main(int argc, char **argv) {
     };
     watch(output, kAudioDevicePropertyNominalSampleRate, control, rateCheck);
     watch(gAggregate, kAudioDevicePropertyNominalSampleRate, control, rateCheck);
-    if (!all) {
+    if (!all && !pid) {
       watch(kAudioObjectSystemObject, kAudioHardwarePropertyProcessObjectList, control, ^{
         NSArray *now = processesFor(bundleID);
         if (now.count && ![now isEqualToArray:targets]) restart(@"app-relaunched");
@@ -336,7 +402,18 @@ int main(int argc, char **argv) {
 
     s = AudioDeviceStart(gAggregate, gProc);
     if (s != noErr) fail(@"AudioDeviceStart", s);
-    emit(@{@"event" : @"started", @"rate" : @(rate), @"channels" : @(channels)});
+    AudioStreamBasicDescription tapFmt = {0};
+    AudioObjectPropertyAddress ta = addr(kAudioTapPropertyFormat, kAudioObjectPropertyScopeGlobal);
+    size = sizeof(tapFmt);
+    AudioObjectGetPropertyData(gTap, &ta, 0, NULL, &size, &tapFmt);
+    emit(@{
+      @"event" : @"started",
+      @"rate" : @(rate),
+      @"channels" : @(channels),
+      @"tapRate" : @(tapFmt.mSampleRate),
+      @"streamRate" : @(fmt.mSampleRate),
+      @"device" : stringProperty(output, kAudioObjectPropertyName) ?: @"",
+    });
 
     // 6. Drain the ring on this thread.
     if (probe <= 0) {
@@ -397,6 +474,7 @@ int main(int argc, char **argv) {
         reportedDrops = drops;
       }
       if (probe > 0 && firstData && t - firstData >= probe) {
+        if (dump && keep) [[NSData dataWithBytes:keep length:kept * sizeof(float)] writeToFile:dump atomically:NO];
         emit(@{
           @"event" : @"probe",
           @"rate" : @(rate),
