@@ -52,6 +52,9 @@ export const cfg = {
   // Metadata poll interval against Music.app (ms). Lower = faster start when you
   // press play (Follow mode) and faster now-playing updates, at a little more
   // osascript overhead.
+  // How far behind Apple Music Roon may play. Raised by itself if it causes gaps.
+  latency: Number(process.env.LATENCY) || 0.7,
+
   pollMs: int("POLL_MS", 700),
 
   // iTunes Search API storefront for the artwork fallback. Match your Apple

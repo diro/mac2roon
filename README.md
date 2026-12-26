@@ -145,6 +145,7 @@ extension Settings and persist to `./config.json`. Env vars:
 |-----|---------|---------|
 | `PORT` | `4747` | HTTP stream port |
 | `ADVERTISE_HOST` | auto LAN IP | host in the URL handed to Roon (override if autodetect is wrong) |
+| `LATENCY` | `0.7` | Seconds Roon may stay behind Apple Music. mac2roon raises it by itself if Roon runs out of audio. *Follow Apple Music* mode only |
 | `CONTAINER` | auto | Only offer Roon `flac`, `wav` or `ogg`. By default mac2roon tries each until one plays and remembers it |
 | `ITUNES_COUNTRY` | `US` | iTunes storefront for the artwork fallback (e.g. `TW`) |
 | `POLL_MS` | `700` | Music.app metadata poll interval |

@@ -13,10 +13,12 @@ import { listAudioDevices, pickDefault, getDeviceRate } from "./devices.mjs";
 import {
   setCaptureDevice,
   setTapOptions,
+  setStreamListener,
   setArtwork,
   killAllCaptures,
 } from "./audio-server.mjs";
 import { TAP_DEVICE } from "./tap.mjs";
+import { Latency } from "./latency.mjs";
 import {
   getNowPlaying,
   getArtwork,
@@ -48,6 +50,7 @@ const V = {
   format: 0, // index into cfg.formats
   formatProven: false, // that format has played for a while on this Core
   playTimer: null, // no "Playing" from Roon in time
+  position: undefined, // from the last Time message; null if it had none
   lastSkip: 0, // when next/previous was last handled
   buttons: "", // last logged state of Roon's buttons
   tapWaiting: false, // the tap is waiting for the user to allow recording
@@ -338,6 +341,24 @@ function enableSkipButtons() {
   );
 }
 
+// Seconds, from a message whose field name Roon doesn't document
+// (seek_position, position, position_ms, …).
+function positionOf(body) {
+  for (const [key, value] of Object.entries(body ?? {})) {
+    if (/pos|seek|time/i.test(key) && Number.isFinite(value)) return /ms$/i.test(key) ? value / 1000 : value;
+  }
+  return null;
+}
+
+const latency = new Latency({
+  target: cfg.latency,
+  music,
+  // Only Apple Music can be paused to catch up, and only if it is what's playing.
+  canPause: () => settings.stream_mode !== "always" && V.lastMusicState === "playing" && !V.roonPaused,
+  onTarget: (seconds) => V.roon.save_config("latency", seconds),
+});
+setStreamListener((gate) => latency.reset(gate));
+
 // Next/previous pressed in Roon or on the player. Roon doesn't document the
 // message, nor whether it belongs to the session or to play(), so accept both and
 // log what we don't recognise.
@@ -379,17 +400,24 @@ function onPlayMessage(m, b, gen) {
       V.stableTimer = setTimeout(streamStable, 30000);
       enableSkipButtons(); // again: starting a track may have reset them
       status("Playing…");
+      latency.forget();
       if (V.roonPaused) {
         V.roonPaused = false;
+        latency.paused(false);
         music.play();
       }
       break;
     case "Time":
-      break; // position tick — ignore
+      if (stale) break;
+      V.position = positionOf(b);
+      if (V.position !== null) latency.position(V.position);
+      else log.debug("Time without a position, using the zone's:", JSON.stringify(b));
+      break;
     case "Paused":
       if (stale) break;
       // Roon paused our source. Pause Music.app too so they stay in sync.
       V.roonPaused = true;
+      latency.paused(true);
       status("Paused");
       music.pause();
       break;
@@ -462,6 +490,8 @@ function scheduleRestart() {
 }
 
 async function stopStreaming() {
+  latency.reset(null);
+  V.roonPaused = false;
   V.playGen++; // late messages about this session must not trigger a restart
   V.sessionGen++;
   V.starting = false;
@@ -656,6 +686,9 @@ export async function initRoon() {
           V.zones = {};
           (msg.zones || []).forEach((z) => (V.zones[z.zone_id] = z));
         } else if (response === "Changed") {
+          const seek = msg.zones_seek_changed?.find((z) => z.zone_id === V.currentZone?.zone_id);
+          if (seek && V.streaming && V.position === null && Number.isFinite(seek.seek_position))
+            latency.position(seek.seek_position);
           if (msg.zones_removed) msg.zones_removed.forEach((z) => delete V.zones[z.zone_id]);
           if (msg.zones_added) msg.zones_added.forEach((z) => (V.zones[z.zone_id] = z));
           if (msg.zones_changed) msg.zones_changed.forEach((z) => (V.zones[z.zone_id] = z));
@@ -692,6 +725,9 @@ export async function initRoon() {
     V.format = index;
     V.formatProven = true;
   }
+  // A higher value learned earlier, unless LATENCY asks for something specific.
+  const learned = V.roon.load_config("latency");
+  if (learned && !process.env.LATENCY) latency.target = learned;
   // Default/migrate the capture device to a detected one (e.g. BlackHole).
   if (!settings.device_name && defaultDevice) settings.device_name = defaultDevice;
   if (settings.device_name) setCaptureDevice(settings.device_name);

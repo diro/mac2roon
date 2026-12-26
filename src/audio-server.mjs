@@ -11,6 +11,7 @@ import http from "node:http";
 import { spawn } from "node:child_process";
 import { accessKey, cfg, CONTENT_TYPES } from "./config.mjs";
 import { makeLogger } from "./util.mjs";
+import { Gate } from "./gate.mjs";
 import { TAP_DEVICE, spawnTap } from "./tap.mjs";
 
 const log = makeLogger("audio");
@@ -18,6 +19,7 @@ const log = makeLogger("audio");
 let currentArt = null; // { buffer, contentType }
 let captureDeviceName = null; // CoreAudio device name (sox) or TAP_DEVICE, set by roon.mjs
 let tapAllApps = false; // process tap: every app instead of just Apple Music
+let onStream = () => {}; // called with the Gate of each stream Roon opens
 let onTapEvent = () => {}; // process tap events, handled by roon.mjs
 let activeProcs = new Set(); // { sox, ff } pairs
 let lastCaptureRate = null; // parsed from ffmpeg for bit-perfect verification
@@ -28,6 +30,9 @@ export function setCaptureDevice(name) {
 export function setTapOptions({ allApps, onEvent }) {
   if (allApps !== undefined) tapAllApps = allApps;
   if (onEvent) onTapEvent = onEvent;
+}
+export function setStreamListener(fn) {
+  onStream = fn;
 }
 export function getLastCaptureRate() {
   return lastCaptureRate;
@@ -70,7 +75,7 @@ function spawnCapture(container) {
       "pipe:0",
       ...(container === "wav"
         ? ["-c:a", "pcm_s24le"]
-        : ["-c:a", "flac", "-compression_level", "0"]), // lowest CPU/latency jitter; still lossless
+        : ["-c:a", "flac", "-compression_level", "0", "-frame_size", "1024"]), // small frames: less delay, still lossless
       "-flush_packets",
       "1",
       "-f",
@@ -80,10 +85,11 @@ function spawnCapture(container) {
     { stdio: ["pipe", "pipe", "pipe"] }
   );
 
-  const pair = { sox, ff };
+  const gate = new Gate();
+  const pair = { sox, ff, gate };
   activeProcs.add(pair);
 
-  sox.stdout.pipe(ff.stdin);
+  sox.stdout.pipe(gate).pipe(ff.stdin);
   // Swallow EPIPE when one side dies first.
   sox.stdout.on("error", () => {});
   ff.stdin.on("error", () => {});
@@ -154,6 +160,7 @@ function handleStream(req, res, container) {
   res.writeHead(200, headers);
   log.info(`stream opened by ${req.socket.remoteAddress} (${captureDeviceName}, ${container})`);
 
+  onStream(pair.gate);
   pair.ff.stdout.pipe(res);
   pair.ff.stdout.on("error", () => {});
 
