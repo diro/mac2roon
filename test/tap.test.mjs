@@ -15,6 +15,7 @@ process.env.LOG_LEVEL = "error";
 const { TAP_DEVICE } = await import("../src/tap.mjs");
 const { pickDefault } = await import("../src/devices.mjs");
 const server = await import("../src/audio-server.mjs");
+const { streamUrl } = await import("../src/config.mjs");
 const has = (cmd) => !spawnSync(cmd, ["-version"]).error;
 
 test("native core: conversion, grid detection, ring buffer", { skip: !has("cc") && "no C compiler" }, () => {
@@ -36,7 +37,8 @@ test("tap -> FLAC -> HTTP is bit-exact at 24/96", { skip: !has("ffmpeg") && "no 
   server.setCaptureDevice(TAP_DEVICE);
   const http = await server.startAudioServer();
   try {
-    const res = await fetch("http://127.0.0.1:47471/stream.ogg");
+    assert.equal((await fetch("http://127.0.0.1:47471/stream.ogg")).status, 403); // no key, no audio
+    const res = await fetch(streamUrl().replace(/\/\/[^:]+/, "//127.0.0.1"));
     const flac = Buffer.from(await res.arrayBuffer());
     const pcm = execFileSync("ffmpeg", ["-v", "error", "-i", "pipe:0", "-f", "s24le", "-c:a", "pcm_s24le", "pipe:1"], {
       input: flac,

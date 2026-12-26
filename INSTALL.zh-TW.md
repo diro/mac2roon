@@ -62,7 +62,7 @@ SwitchAudioSource -s "BlackHole 2ch"
 
 ```sh
 npm run test:audio "BlackHole 2ch" 15
-# 通過會顯示:PASS — lossless FLAC captured at NNNNN Hz,且擷取時長 = 15 秒(零丟樣本)
+# 通過會顯示 PASS;掉樣本或只有靜音會顯示 FAIL 和原因
 ```
 
 ---
@@ -88,7 +88,7 @@ macOS 會問「想要控制『音樂』」——按 **允許**(讀取現正播�
    - **Roon zone**:你要播放的區域
    - **Capture device**:選 **BlackHole 2ch**
    - **Stream mode**:**Follow Apple Music**(跟著播放啟動)
-   - **Per-track artwork**:On
+   - **Per-track artwork**:Off(Roon 不會顯示這類來源的封面)
 4. 在 **Apple Music 播放**任一首歌 → 該 zone 就會出現這個來源並開始播。
 
 ✅ 到這裡就能用了。日常控制(播放/暫停/切歌)請用 **Apple Music**;Roon 端負責顯示現正播放、選 zone、停止。
@@ -156,10 +156,10 @@ tail -f /tmp/mac2roon.out               # 看 log
 
 ## 常見問題
 
-- **破音**:確認擷取走 sox(本版預設)。用 `npm run test:audio` 檢查,擷取時長要等於指定秒數。
-- **沒有現正播放/讀不到歌名**:到「系統設定 → 隱私權與安全性 → 自動化」允許控制「音樂」;裝成服務後若失效,從終端機再跑一次 `npm start` 重新授權。
+- **破音**:確認擷取走 sox(本版預設)。用 `npm run test:audio` 檢查,掉樣本會顯示 FAIL。
+- **沒有現正播放/讀不到歌名**:到「系統設定 → 隱私權與安全性 → 自動化」允許控制「音樂」;裝成服務後若失效,先用 `launchctl bootout gui/$(id -u)/com.diro.mac2roon` 停掉服務,從終端機跑 `npm start` 授權,再重跑 `install-service.sh`。
 - **顯示 Please configure zone / device**:到擴充功能 Settings 把 zone 和裝置都選好。
-- **zone 沒聲音**:確認系統輸出是 BlackHole、且 Apple Music 正在播。
+- **zone 沒聲音**:確認系統輸出是 BlackHole、且 Apple Music 正在播;也檢查「隱私權與安全性 → 麥克風」有沒有允許。
 - **串流起不來**:試 `CONTAINER=flac npm start`。
 - **在 Roon 按停止後跳到別的專輯**:正常——Roon 會把停掉的即時來源退回它自己的佇列。回到 Mac 來源請在 Apple Music 按播放。
 - **沒有封面**:Roon 對這類來源不顯示逐曲封面(已知平台限制)。

@@ -39,6 +39,13 @@ process.on("unhandledRejection", (e) => {
 });
 
 main().catch((e) => {
+  if (e.code === "EADDRINUSE") {
+    log.error(
+      `Port ${cfg.port} is in use — mac2roon is probably already running as a service. ` +
+        "Stop it first: launchctl bootout gui/$(id -u)/com.diro.mac2roon"
+    );
+    process.exit(1);
+  }
   log.error("fatal:", e.stack || e.message);
   process.exit(1);
 });

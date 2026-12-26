@@ -1,0 +1,40 @@
+name: macOS
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: brew install ffmpeg
+      - run: npm ci
+      - run: npm run check
+      - run: npm run build:tap
+      - run: npm test
+      - name: Inspect the helper
+        run: |
+          codesign -dv native/build/mac2roon-tap
+          otool -P native/build/mac2roon-tap | grep NSAudioCaptureUsageDescription
+          npm run devices
+      # Runners have no one to approve the permission prompt, so this only shows
+      # how far the real Core Audio calls get. It never fails the build.
+      - name: Try the tap (informational)
+        run: |
+          system_profiler SPAudioDataType
+          (while :; do afplay /System/Library/Sounds/Submarine.aiff; done) & player=$!
+          perl -e 'alarm 25; exec @ARGV' native/build/mac2roon-tap --all --probe 4 || echo "exit $?"
+          kill $player
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac2roon-tap-${{ matrix.os }}
+          path: native/build/mac2roon-tap

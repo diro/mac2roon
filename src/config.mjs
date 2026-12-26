@@ -1,7 +1,11 @@
 // Static (env-driven) configuration. Runtime/user-facing settings (zone,
 // capture device, stream mode, artwork) live in Roon's Settings UI and are
 // persisted by node-roon-api into ./config.json — see roon.mjs.
+import { randomBytes } from "node:crypto";
 import { lanAddress } from "./util.mjs";
+
+// Random per run and only told to Roon, so others on the LAN can't listen in.
+export const accessKey = randomBytes(12).toString("hex");
 
 function int(name, def) {
   const v = parseInt(process.env[name] ?? "", 10);
@@ -12,7 +16,11 @@ export const cfg = {
   // HTTP server that exposes the live FLAC stream + per-track artwork to Roon.
   port: int("PORT", 4747),
   bindHost: process.env.BIND_HOST || "0.0.0.0",
-  advertiseHost: lanAddress(), // what we put in the URL we hand to Roon
+  // What we put in the URL we hand to Roon. Looked up each time: at login the
+  // network may not be up yet, and a laptop changes networks.
+  get advertiseHost() {
+    return lanAddress();
+  },
 
   // Capture / encode. Capture uses sox (CoreAudio) because ffmpeg's
   // avfoundation audio input drops ~10-13% of samples (constant crackle).
@@ -50,9 +58,9 @@ export const cfg = {
   extension: {
     extension_id: process.env.EXTENSION_ID || "com.diro.mac2roon",
     display_name: process.env.DISPLAY_NAME || "Mac → Roon (Apple Music Bridge)",
-    display_version: "2.0.0",
+    display_version: "2.1.0",
     publisher: process.env.PUBLISHER || "diro",
-    email: process.env.EMAIL || "you@example.com",
+    email: process.env.EMAIL || "diro@users.noreply.github.com",
     website:
       process.env.WEBSITE || "https://github.com/diro/mac2roon",
   },
@@ -63,11 +71,11 @@ export function streamPath() {
 }
 
 export function streamUrl() {
-  return `http://${cfg.advertiseHost}:${cfg.port}${streamPath()}`;
+  return `http://${cfg.advertiseHost}:${cfg.port}${streamPath()}?k=${accessKey}`;
 }
 
 export function artUrl(token) {
-  return `http://${cfg.advertiseHost}:${cfg.port}/art?v=${token}`;
+  return `http://${cfg.advertiseHost}:${cfg.port}/art?v=${token}&k=${accessKey}`;
 }
 
 export function streamContentType() {

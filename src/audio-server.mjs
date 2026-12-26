@@ -9,7 +9,7 @@
 // bit-perfect as long as the device/Music.app rate matches cfg.sampleRate.
 import http from "node:http";
 import { spawn } from "node:child_process";
-import { cfg, streamPath, streamContentType } from "./config.mjs";
+import { accessKey, cfg, streamPath, streamContentType } from "./config.mjs";
 import { makeLogger } from "./util.mjs";
 import { TAP_DEVICE, spawnTap } from "./tap.mjs";
 
@@ -184,6 +184,9 @@ export function startAudioServer() {
     if (url.pathname === "/health") {
       res.writeHead(200, { "Content-Type": "text/plain" });
       res.end("ok");
+    } else if (url.searchParams.get("k") !== accessKey) {
+      res.writeHead(403, { "Content-Type": "text/plain" });
+      res.end("forbidden");
     } else if (url.pathname === streamPath()) {
       handleStream(req, res);
     } else if (url.pathname === "/art") {

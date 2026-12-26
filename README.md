@@ -99,7 +99,7 @@ npm install                       # Roon API deps (from GitHub)
    **Allow** on the macOS prompt to let it control Music.app (needed for now-playing).
 3. **Enable in Roon** → Settings → Extensions → **Mac → Roon (Apple Music Bridge)**
    → Enable → **Settings**: pick **Zone**, **Capture device** = `BlackHole 2ch`,
-   **Stream mode** = Follow Apple Music, **Artwork** = On.
+   **Stream mode** = Follow Apple Music.
 4. Play something in Apple Music. The source appears in the chosen zone.
 
 ### Run as a background service
@@ -153,10 +153,12 @@ npm run test:audio "BlackHole 2ch" 15   # capture 15s, prove drop-free lossless 
 
 ## Troubleshooting
 
-- **Crackling:** ensure capture uses sox (this version does). Confirm with `npm run test:audio` — audio duration must equal the requested seconds.
+- **Crackling:** ensure capture uses sox (this version does). Confirm with `npm run test:audio`, which fails if samples are lost or only silence arrives.
 - **No now-playing / metadata:** grant Automation for Music.app (Privacy & Security → Automation); under a LaunchAgent you may need to grant from a terminal run.
 - **“Please configure zone / device”:** set both in the extension Settings.
-- **Silent zone:** confirm BlackHole is the system output and something is playing in Apple Music.
+- **Silent zone:** confirm BlackHole is the system output and something is playing in Apple Music. macOS treats capturing BlackHole as microphone use, so also check Privacy & Security → Microphone.
+- **Always-on mode stays off after Stop:** intended. Pause and play Apple Music, or save the extension settings, to start it again.
+- **“Port … is in use”:** the background service is running. Stop it with `launchctl bootout gui/$(id -u)/com.diro.mac2roon`.
 - **Stream won’t start:** try `CONTAINER=flac npm start`.
 - **Wrong artwork or none:** Roon doesn’t render artwork for audioinput sources (known); the iTunes match may also miss for obscure/classical titles. Set `ITUNES_COUNTRY` to your region.
 - **Pressed Stop in Roon and it switched to another album:** expected — Roon reverts a stopped live source to its own queue. Press play in Apple Music to return to the Mac source.

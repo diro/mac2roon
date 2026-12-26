@@ -44,8 +44,16 @@ const V = {
   lastMusicState: null, // 'playing' | 'paused' | 'stopped' | null(not running)
   restartCount: 0,
   restartTimer: null,
+  stableTimer: null, // clears restartCount once a stream has lasted
+  gaveUpOn: undefined, // track id playing when restarts ran out
+  sessionGen: 0, // like playGen, for begin_session callbacks
+  userStopped: false, // Stop pressed in Roon: stay off until Music is played again
+  idleSinceStop: false, // Music has been seen not playing since that Stop
+  readFails: 0, // consecutive failures reading Music.app
   devices: [],
 };
+
+const READ_FAILS_MAX = 5;
 
 let settings = {};
 let svcStatus;
@@ -92,7 +100,7 @@ function makeLayout(s) {
       {
         type: "dropdown",
         title: "Per-track artwork",
-        subtitle: "Push Apple Music cover art to Roon's now-playing (best effort).",
+        subtitle: "Roon does not currently show artwork for this kind of source. On also looks covers up in the iTunes Store.",
         setting: "artwork",
         values: [
           { title: "On", value: "on" },
@@ -112,6 +120,11 @@ function applySettings(next) {
 
   if (settings.device_name) setCaptureDevice(settings.device_name);
   setTapOptions({ allApps: settings.stream_mode === "always" });
+
+  // Saving settings is a request to try again.
+  V.userStopped = false;
+  V.gaveUpOn = undefined;
+  V.restartCount = 0;
 
   resolveZone();
 
@@ -169,7 +182,7 @@ function buildInfo(np) {
 //  2) iTunes Search API cover URL (public https; works for streaming tracks
 //     where Music.app exposes no bytes). Roon fetches it directly.
 async function withArtwork(info, np) {
-  if (settings.artwork === "off") return info;
+  if (settings.artwork !== "on") return info;
   const cacheToken = np?.trackId || String(Date.now());
   try {
     const art = await getArtwork();
@@ -201,7 +214,7 @@ async function withArtwork(info, np) {
 async function startPlay(np) {
   if (!V.sessionId) return;
   V.channelTrackId = `m2r-${V.sessionId}`; // stable for the whole session
-  const info = await withArtwork(buildInfo(np), np);
+  const info = buildInfo(np); // no artwork yet: looking it up would delay the audio
   V.lastTrackId = np?.trackId || null;
   const gen = ++V.playGen;
   svcAudioInput.play(
@@ -215,6 +228,7 @@ async function startPlay(np) {
     },
     (m, b) => onPlayMessage(m, b, gen)
   );
+  if (settings.artwork === "on") await updateNowPlaying(np);
 }
 
 // Update now-playing metadata mid-stream WITHOUT touching the audio, using the
@@ -260,6 +274,7 @@ async function startStreaming() {
   // a LosslessSwitcher rate change and restart for bit-perfect.
   V.streamRate = await getDeviceRate(settings.device_name).catch(() => null);
 
+  const sessionGen = ++V.sessionGen;
   V.session = svcAudioInput.begin_session(
     {
       zone_id: V.currentZone.zone_id,
@@ -267,12 +282,14 @@ async function startStreaming() {
       icon_url: cfg.brandIcon,
     },
     (msg, body) => {
+      if (sessionGen !== V.sessionGen) return; // about a session we already replaced
       clearTimeout(startGuard);
       V.starting = false;
       if (msg === "SessionBegan") {
         V.sessionId = body.session_id;
         V.streaming = true;
-        V.restartCount = 0;
+        clearTimeout(V.stableTimer);
+        V.stableTimer = setTimeout(() => (V.restartCount = 0), 30000);
 
         // Enable prev/next buttons. NOTE: the published example disables these,
         // so the exact INBOUND message names for next/prev aren't documented.
@@ -325,7 +342,8 @@ function onPlayMessage(m, b, gen) {
       break;
     case "StoppedUser":
       if (stale) break;
-      status("Ready");
+      V.userStopped = true;
+      V.idleSinceStop = false;
       music.pause();
       stopStreaming();
       break;
@@ -357,15 +375,13 @@ function onPlayMessage(m, b, gen) {
 }
 
 function scheduleRestart() {
-  V.streaming = false;
-  // The stream already ended on Roon's side; drop the stale session handle so
-  // the restart's begin_session doesn't leave an orphaned session.
-  V.session = null;
-  V.sessionId = null;
+  clearTimeout(V.stableTimer);
+  stopStreaming(); // the media ended but the session may still be open
   if (V.restartTimer) return;
   if (V.restartCount >= 5) {
     log.error("Too many stream restarts — giving up until next track/playback.");
     status("Stream error — check logs", true);
+    V.gaveUpOn = V.lastTrackId ?? "";
     return;
   }
   const delay = Math.min(1000 * 2 ** V.restartCount, 15000);
@@ -379,6 +395,8 @@ function scheduleRestart() {
 
 async function stopStreaming() {
   V.playGen++; // late messages about this session must not trigger a restart
+  V.sessionGen++;
+  V.starting = false;
   if (V.session) {
     try {
       V.session.end_session(() => {});
@@ -460,11 +478,40 @@ async function evaluate(force = false) {
     return;
   }
 
-  const np = await getNowPlaying().catch(() => null);
+  // Waiting to retry after a stream error: let the timer (force) do it.
+  if (V.restartTimer && !force) return;
+
+  const mode = settings.stream_mode || "follow";
+
+  let np = null;
+  try {
+    np = await getNowPlaying();
+    if (V.readFails >= READ_FAILS_MAX && !V.streaming) status("Ready");
+    V.readFails = 0;
+  } catch (e) {
+    // One slow or failed read must not cut the music off.
+    if (++V.readFails === READ_FAILS_MAX) {
+      const why = e.denied
+        ? "Allow mac2roon to control Music (Privacy & Security > Automation)"
+        : "Cannot read Apple Music — check logs";
+      log.warn(`${why}:`, String(e.stderr || e.message).trim());
+      status(why, true);
+    }
+    if (V.streaming || mode !== "always") return;
+  }
   const state = np?.state ?? null; // null => Music not running
   V.lastMusicState = state;
 
-  const mode = settings.stream_mode || "follow";
+  if (V.userStopped) {
+    if (state !== "playing") V.idleSinceStop = true;
+    else if (V.idleSinceStop) V.userStopped = false;
+    if (V.userStopped) return;
+  }
+  if (V.gaveUpOn !== undefined) {
+    if (state === "playing" && np.trackId === V.gaveUpOn) return;
+    V.gaveUpOn = undefined;
+    V.restartCount = 0;
+  }
 
   if (mode === "always") {
     if (!V.streaming) await startStreaming();
@@ -562,7 +609,7 @@ export async function initRoon() {
       output: undefined,
       device_name: defaultDevice || "",
       stream_mode: "follow",
-      artwork: "on",
+      artwork: "off",
     };
   // Default/migrate the capture device to a detected one (e.g. BlackHole).
   if (!settings.device_name && defaultDevice) settings.device_name = defaultDevice;
@@ -570,7 +617,10 @@ export async function initRoon() {
   setTapOptions({ allApps: settings.stream_mode === "always", onEvent: handleTapEvent });
 
   const svcSettings = new RoonApiSettings(V.roon, {
-    get_settings: (cb) => cb(makeLayout(settings)),
+    get_settings: async (cb) => {
+      V.devices = await listAudioDevices(); // may have changed since launch
+      cb(makeLayout(settings));
+    },
     save_settings: (req, isdryrun, s) => {
       const l = makeLayout(s.values);
       req.send_complete(l.has_error ? "NotValid" : "Success", { settings: l });
@@ -598,5 +648,6 @@ export async function initRoon() {
 // Graceful shutdown.
 export async function shutdownRoon() {
   if (pollTimer) clearTimeout(pollTimer);
+  clearTimeout(V.restartTimer);
   await stopStreaming();
 }

@@ -1,97 +1,92 @@
 // Standalone verification of the capture -> FLAC -> HTTP path, WITHOUT Roon.
 //
-// Usage:
-//   node src/audio-selftest.mjs [deviceIndex] [seconds]
+// Usage: node src/audio-selftest.mjs [device name or index] [seconds]
 //
-// It starts the real audio server, pulls the stream over HTTP for a few
-// seconds exactly like Roon would, writes it to a file, and runs ffprobe to
-// confirm it decodes as lossless FLAC at the expected rate. Works against the
-// built-in mic (device 0) so you can prove the pipeline before installing
-// BlackHole.
-import { execFile } from "node:child_process";
-import { writeFile } from "node:fs/promises";
-import { startAudioServer } from "./audio-server.mjs";
-import { setCaptureDevice } from "./audio-server.mjs";
-import { cfg, streamUrl, streamPath } from "./config.mjs";
+// Pulls the stream over HTTP like Roon would and checks three things: it is
+// FLAC, audio arrives as fast as real time (a capture that loses samples falls
+// behind the clock), and it isn't silence.
+import { execFileSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { startAudioServer, setCaptureDevice, killAllCaptures } from "./audio-server.mjs";
+import { cfg, streamUrl } from "./config.mjs";
 import { listAudioDevices, pickDefault } from "./devices.mjs";
 import { makeLogger } from "./util.mjs";
 
 const log = makeLogger("selftest");
-
 const argDev = process.argv[2];
-const seconds = Math.max(2, parseInt(process.argv[3] || "5", 10));
+const seconds = Math.max(5, parseInt(process.argv[3] || "15", 10));
+const MAX_LOSS = 0.015;
+
+function finish(code, message) {
+  killAllCaptures();
+  log[code ? "error" : "info"](`${code ? "FAIL" : "PASS"} — ${message}`);
+  process.exit(code);
+}
 
 const devices = await listAudioDevices();
 log.info("Devices:");
-for (const d of devices) console.log(`  [${d.index}] ${d.name}`);
+for (const d of devices) console.log(`  [${d.index ?? "tap"}] ${d.name}`);
 
-// argDev may be a device NAME, or a numeric index into the list, or empty.
-let deviceName = null;
-if (argDev != null && argDev !== "") {
-  if (/^\d+$/.test(argDev)) deviceName = devices.find((d) => d.index === Number(argDev))?.name;
-  else deviceName = devices.find((d) => d.name === argDev)?.name || argDev;
-} else {
-  deviceName = pickDefault(devices);
-}
-if (!deviceName) {
-  log.error("No capture device available.");
-  process.exit(1);
-}
-log.info(`Using device "${deviceName}" (sox/CoreAudio, native rate), container=${cfg.container}`);
+let deviceName;
+if (!argDev) deviceName = pickDefault(devices);
+else if (/^\d+$/.test(argDev)) deviceName = devices.find((d) => d.index === Number(argDev))?.name;
+else deviceName = argDev;
+if (!deviceName) finish(1, "no capture device. Name one, install BlackHole, or run `npm run build:tap`.");
+
+cfg.container = "ogg"; // its pages carry the sample count we time against
 setCaptureDevice(deviceName);
-
 await startAudioServer();
-const url = streamUrl().replace(cfg.advertiseHost, "127.0.0.1"); // local fetch
-log.info(`Pulling ${url} for ${seconds}s …`);
+const url = new URL(streamUrl());
+url.hostname = "127.0.0.1";
+log.info(`Capturing "${deviceName}" for ${seconds}s …`);
 
-const outFile = `/tmp/mac2roon-selftest${streamPath()}`.replace(/\//g, "_");
-const tmp = `/tmp/${outFile}`;
-
-// Use ffmpeg as the HTTP client + writer (handles the chunked stream cleanly).
-const grab = () =>
-  new Promise((resolve) => {
-    execFile(
-      cfg.ffmpeg,
-      ["-y", "-hide_banner", "-loglevel", "error", "-t", String(seconds), "-i", url, "-c", "copy", tmp],
-      { timeout: (seconds + 15) * 1000 },
-      (err, _o, stderr) => resolve({ err, stderr })
-    );
-  });
-
-const { err, stderr } = await grab();
-if (err) {
-  log.error("Capture failed:", stderr || err.message);
-  log.error(
-    "If this is a mic, macOS may need Microphone permission for your terminal (System Settings → Privacy & Security → Microphone)."
-  );
-  process.exit(1);
+// Note each Ogg page's running sample count and when it arrived.
+const pages = [];
+const chunks = [];
+let tail = Buffer.alloc(0);
+const abort = new AbortController();
+const timer = setTimeout(() => abort.abort(), (seconds + 2) * 1000);
+try {
+  const res = await fetch(url, { signal: abort.signal });
+  for await (const chunk of res.body) {
+    const now = performance.now() / 1000;
+    chunks.push(chunk);
+    const buf = Buffer.concat([tail, chunk]);
+    let at = 0;
+    for (let i; (i = buf.indexOf("OggS", at)) >= 0 && i + 14 <= buf.length; at = i + 4) {
+      const samples = Number(buf.readBigInt64LE(i + 6));
+      if (samples > 0) pages.push({ now, samples });
+    }
+    tail = buf.subarray(Math.max(at, buf.length - 13));
+    if (pages.length && now - pages[0].now >= seconds) break;
+  }
+} catch (e) {
+  if (e.name !== "AbortError") finish(1, `could not read the stream: ${e.message}`);
+}
+clearTimeout(timer);
+if (pages.length < 2) {
+  finish(1, "no audio arrived. Check the device name, that sox/ffmpeg are installed, and Microphone permission for your terminal.");
 }
 
-// Probe the captured file.
-execFile(
-  "ffprobe",
-  ["-v", "error", "-show_entries", "stream=codec_name,sample_rate,channels,sample_fmt", "-of", "default=noprint_wrappers=1", tmp],
-  (perr, pout, pstderr) => {
-    if (perr) {
-      log.error("ffprobe failed:", pstderr || perr.message);
-      process.exit(1);
-    }
-    console.log("\n--- captured stream probe ---");
-    console.log(pout.trim());
-    const okCodec = /codec_name=flac/.test(pout);
-    const rate = pout.match(/sample_rate=(\d+)/)?.[1];
-    console.log("-----------------------------");
-    if (okCodec) {
-      log.info(
-        `PASS — lossless FLAC captured at ${rate} Hz (device native rate). Saved: ${tmp}`
-      );
-      log.info(
-        "For bit-perfect Apple Music: set this device's rate (Audio MIDI Setup / LosslessSwitcher) to match the track's rate; the rate above is what Roon will receive."
-      );
-      process.exit(0);
-    } else {
-      log.warn(`Decoded, but not FLAC (got: ${pout.trim().replace(/\n/g, ", ")}). Saved: ${tmp}`);
-      process.exit(2);
-    }
-  }
-);
+const file = path.join(os.tmpdir(), "mac2roon-selftest.ogg");
+writeFileSync(file, Buffer.concat(chunks));
+const info = JSON.parse(
+  execFileSync("ffprobe", ["-v", "error", "-show_streams", "-of", "json", file], { encoding: "utf8" })
+).streams[0];
+const pcm = execFileSync(cfg.ffmpeg, ["-v", "quiet", "-i", file, "-f", "s32le", "pipe:1"], { maxBuffer: 2 ** 30 });
+
+const [first, last] = [pages[0], pages.at(-1)];
+const wall = last.now - first.now;
+const audio = (last.samples - first.samples) / Number(info.sample_rate);
+const loss = 1 - audio / wall;
+console.log(`\n  codec ${info.codec_name}, ${info.sample_rate} Hz, ${info.channels} ch`);
+console.log(`  ${audio.toFixed(2)} s of audio in ${wall.toFixed(2)} s\n  saved: ${file}\n`);
+
+if (info.codec_name !== "flac") finish(1, "the stream is not FLAC.");
+if (loss > MAX_LOSS) finish(1, `the capture lost ${(loss * 100).toFixed(1)}% of the audio.`);
+if (!pcm.some((b) => b !== 0)) {
+  finish(1, "only silence. Is something playing, is the Mac's output set to this device, and is Microphone (or System Audio Recording) permission granted?");
+}
+finish(0, `lossless FLAC at ${info.sample_rate} Hz, no lost samples. That rate is what Roon receives.`);

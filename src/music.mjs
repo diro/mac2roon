@@ -36,7 +36,8 @@ function osascript(script, { binary = false } = {}) {
   });
 }
 
-// Returns null if Music.app isn't running, else:
+// Returns null if Music.app isn't running. Throws if it can't be read, with
+// e.denied set when Automation permission is missing. Otherwise:
 //   { state: 'playing'|'paused'|'stopped', title, artist, album, trackId, durationSec }
 export async function getNowPlaying() {
   const script = `
@@ -80,7 +81,8 @@ end if`;
     raw = await osascript(script);
   } catch (e) {
     log.debug("getNowPlaying failed:", e.stderr || e.message);
-    return null;
+    e.denied = /-1743/.test(e.stderr || "");
+    throw e;
   }
   if (raw === "NOTRUNNING") return null;
   const [state, title, artist, album, trackId, dur] = raw.split(DELIM);

@@ -6,7 +6,7 @@ set -euo pipefail
 
 LABEL="com.diro.mac2roon"
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-NODE_BIN="$(command -v node)"
+NODE_BIN="$(command -v node || true)"
 PLIST="$HOME/Library/LaunchAgents/${LABEL}.plist"
 # Make sure ffmpeg/sox (Homebrew) are on PATH for the agent.
 BREW_BIN="$(dirname "$(command -v ffmpeg || echo /opt/homebrew/bin/ffmpeg)")"
