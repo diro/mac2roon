@@ -1,5 +1,7 @@
 # mac2roon — from a one-line prompt to lossless Apple Music in Roon
 
+> **Update (December 2026):** this describes the first version. mac2roon now captures Apple Music directly, **without BlackHole**, and can skip songs from Roon. To install it, see [INSTALL.md](INSTALL.md).
+
 > A build log of what got made with Claude Code: from a single request to a working, honest, bit-perfect bridge.
 
 ## The starting point: the prompt

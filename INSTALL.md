@@ -1,166 +1,147 @@
-# mac2roon — Installation Guide (from scratch)
+# mac2roon — Installation Guide
 
-Stream Apple Music from your Mac into a **Roon zone**, **losslessly**. This walks
-you from a clean Mac to a working setup, then covers optional **bit-perfect** and
-**background autostart**.
+Play Apple Music from your Mac in a **Roon zone**, **losslessly**. **BlackHole is not
+needed**, and neither is changing the Mac's sound output.
 
 ---
 
 ## 0. Prerequisites
 
-- A **macOS** machine (Apple Silicon or Intel).
-- A **Roon Core** on the same LAN with at least one playable zone (any RAAT / Roon Ready / AirPlay / Squeezebox endpoint).
-- **Homebrew** installed (if not, see https://brew.sh).
+- A Mac with **macOS 14.2 or later** (for older versions, see
+  [BlackHole](#older-macos-use-blackhole) at the end)
+- A **Roon Core** on the same network with at least one zone
+- **Homebrew** (https://brew.sh)
 
 ---
 
 ## 1. Install the tools
 
 ```sh
-# Required: encoder, gapless capture tool, output switcher
-brew install ffmpeg sox switchaudio-osx
-brew install blackhole-2ch        # virtual loopback audio device (signed driver)
-brew install node                 # if you don't have Node yet (needs >= 20)
+xcode-select --install      # builds the capture helper; ignore the message if you have it
+brew install ffmpeg node    # Node 20 or later
 ```
-
-> **Reboot (or log out/in) after installing BlackHole** so the driver loads fully.
 
 ---
 
-## 2. Get the code and install dependencies
+## 2. Download and build
 
 ```sh
 git clone https://github.com/diro/mac2roon.git
 cd mac2roon
-npm install                       # Roon API packages (from GitHub)
+npm install
+npm run build:tap
 ```
 
-Confirm the capture device is visible:
-
-```sh
-npm run devices
-# Should list [n] BlackHole 2ch and suggest it as the default
-```
+> The background service runs from this folder, so keep it somewhere permanent.
 
 ---
 
-## 3. Route system audio into BlackHole
+## 3. Allow audio capture
 
-Set the Mac's **system output** to **BlackHole 2ch**:
+**Play a song** in Apple Music, then:
 
 ```sh
-SwitchAudioSource -s "BlackHole 2ch"
-# or: System Settings → Sound → Output → BlackHole 2ch
+npm run probe:tap
 ```
 
-> Your Mac going silent locally is **expected** — the audio comes out of your
-> **Roon zone's** speakers, which is the point.
-> (To also hear it on the Mac, build a Multi-Output Device in Audio MIDI Setup
-> combining your real output + BlackHole — at some cost to bit-perfect.)
+Click **Allow** when macOS asks to record system audio. After about 15 seconds:
+
+- `"event":"audio"` appears and `droppedFrames` is `0` → it works.
+- `grid` is `silent` → no permission. Add `native/build/mac2roon-tap` by hand under
+  System Settings → Privacy & Security → Screen & System Audio Recording → *System
+  Audio Recording Only*.
+
+`off-grid` is fine for listening. It means playback isn't bit-perfect yet; see step 7.
 
 ---
 
-## 4. Verify the audio path (optional but recommended)
-
-Start a track in Apple Music, then:
-
-```sh
-npm run test:audio "BlackHole 2ch" 15
-# Prints PASS, or FAIL with the reason if samples are lost or only silence arrives
-```
-
----
-
-## 5. First run + permission
-
-Run it once from a **terminal** so macOS can show the permission prompt:
+## 4. Start it
 
 ```sh
 npm start
 ```
 
-macOS will ask to control "Music" — click **Allow** (needed to read now-playing).
-When the log shows `Discovery started`, it's waiting to pair with Roon.
+Click **Allow** when macOS asks to control Music (needed for titles and skipping).
+Once the log says `Discovery started`, go to Roon.
 
 ---
 
-## 6. Enable and configure in Roon
+## 5. Enable it in Roon
 
 1. Roon → **Settings → Extensions**
-2. Find **"Mac → Roon (Apple Music Bridge)"** and click **Enable**
-3. Click its **Settings** and set:
-   - **Roon zone**: the zone you want to play to
-   - **Capture device**: **BlackHole 2ch**
-   - **Stream mode**: **Follow Apple Music** (starts with playback)
-   - **Per-track artwork**: Off (Roon doesn't show it for this kind of source)
-4. **Play something in Apple Music** → the source appears in that zone and starts playing.
+2. Find **Mac → Roon (Apple Music Bridge)** and click **Enable**
+3. Open its **Settings**:
+   - **Roon zone**: where to play
+   - **Capture device**: **Apple Music (direct tap)**
+   - **Stream mode**: **Follow Apple Music**
+4. Play something in Apple Music. A few seconds later it plays in the zone, and the
+   Mac goes quiet by itself.
 
-✅ That's a working setup. Control playback (play/pause/skip) from **Apple Music**;
-Roon shows now-playing, selects the zone, and offers Stop.
+Day to day:
 
----
-
-## 6.5 (Experimental) Skip BlackHole: capture Apple Music directly
-
-On **macOS 14.2+**, `npm run build:tap` builds a helper that replaces BlackHole and
-the output switching in step 3. See [Direct tap](README.md#direct-tap-no-blackhole-experimental-macos-142)
-in the README for permissions and how to read `npm run probe:tap`.
+- **Next and previous** work from Roon and from the player (a WiiM, for example).
+- Sound is about **2–3 s behind** Apple Music. That is Roon's buffer.
+- After **Stop** in Roon, Roon returns to its own queue. Press play in Apple Music to
+  come back.
 
 ---
 
-## 7. (Optional) Bit-perfect lossless
+## 6. Start at login (optional)
 
-For per-track bit-perfect, BlackHole's rate must follow each track and nothing in
-the chain may alter the bits.
-
-**a. Install and launch LosslessSwitcher**
-```sh
-brew install --cask losslessswitcher
-open -a LosslessSwitcher          # menu-bar app; switches the default output's rate per track
-```
-(The bridge detects the rate change and restarts the stream at the new native rate.)
-
-**b. Apple Music → Settings → Playback**
-- Audio Quality: **Lossless + Hi-Res Lossless** on
-- **Sound Check: off**, **EQ: off**, **Dolby Atmos: Off** (not Automatic)
-
-**c. Volume**: set system volume and Apple Music volume to **max (100%)** (anything lower scales the samples).
-
-**d. Roon zone**: DSP Engine **off**, Volume Leveling **off**, volume mode **Fixed Volume**.
-
-**e. Verify**: in Roon's now-playing, click the colored Signal Path dot — it should
-show **"Lossless"** (purple) with no sample-rate-conversion / volume steps. That's
-end-to-end bit-perfect.
-
-> Endpoint ceiling: a **Squeezebox Touch maxes at 24/96**; 192 kHz gets
-> downsampled by Roon (hardware limit).
-
----
-
-## 8. (Optional) Run as a background service at login
-
-After you've run it once from a terminal and granted the Automation prompt:
+Stop the running program with Ctrl+C, then:
 
 ```sh
-# Set ITUNES_COUNTRY to your Apple Music region (artwork fallback), e.g. US, TW, JP
 ITUNES_COUNTRY=US ./scripts/install-service.sh
-
-launchctl list | grep mac2roon          # confirm it's running
-tail -f /tmp/mac2roon.out               # logs
-./scripts/uninstall-service.sh          # remove later
 ```
+
+Play a song to check. macOS may ask for the permissions again for the service.
+
+```sh
+tail -f /tmp/mac2roon.out /tmp/mac2roon.err   # logs
+./scripts/uninstall-service.sh                # remove
+```
+
+To update:
+
+```sh
+git pull && npm install
+npm run build:tap                             # only if native/ changed
+launchctl kickstart -k gui/$(id -u)/com.diro.mac2roon
+```
+
+---
+
+## 7. Bit-perfect (optional)
+
+The capture doesn't alter samples. What matters is whether Apple Music's output was
+altered before it:
+
+1. **Matching sample rate:** set the output device to the song's rate in Audio MIDI
+   Setup, or let LosslessSwitcher do it. Otherwise macOS resamples.
+2. **Music → Settings → Playback:** Lossless on; Sound Check, Sound Enhancer and Dolby
+   Atmos off. Turn the equalizer off too.
+3. **Music's volume** at maximum.
+4. In the Roon zone, DSP and volume leveling off.
+
+Run `npm run probe:tap` while a song plays: `grid` = `16-bit` or `24-bit` means the
+samples are untouched.
+
+> MacBook speakers go up to 96 kHz, so 192 kHz songs are always resampled there.
 
 ---
 
 ## Troubleshooting
 
-- **Crackling**: ensure capture uses sox (default in this version). Check with `npm run test:audio` — it fails if samples are lost.
-- **No now-playing / can't read track**: System Settings → Privacy & Security → Automation → allow control of "Music". Under the service, stop it first (`launchctl bootout gui/$(id -u)/com.diro.mac2roon`), run `npm start` from a terminal to (re)grant it, then run `install-service.sh` again.
-- **"Please configure zone / device"**: set both in the extension Settings.
-- **Silent zone**: confirm BlackHole is the system output and Apple Music is playing, and that Privacy & Security → Microphone allows it.
-- **Stream won't start**: run `npm run diagnose:play` to see which sources your Roon Core accepts.
-- **Pressed Stop in Roon and it jumped to another album**: expected — Roon reverts a stopped live source to its own queue. Press play in Apple Music to return to the Mac source.
-- **No artwork**: Roon doesn't render per-track artwork for this source type (known platform limit).
+- **No sound in the zone**: check that Capture device is **Apple Music (direct tap)**,
+  then run `npm run probe:tap`. `silent` is a permission problem; otherwise look at Roon.
+- **`Stream ended` in the log without `stream opened by`**: Roon isn't fetching the
+  stream. `npm run diagnose:play` shows which sources your Core plays.
+- **No song title**: allow Music under Privacy & Security → Automation.
+- **"Please configure zone / device"**: set both in the extension's Settings.
+- **`Port … is in use`**: the background service is running. Stop it with
+  `launchctl bootout gui/$(id -u)/com.diro.mac2roon`.
+- **No artwork**: it is off by default. Turn on *Per-track artwork* in the extension's
+  Settings to try it; not every setup may show it.
 
 ---
 
@@ -170,8 +151,27 @@ tail -f /tmp/mac2roon.out               # logs
 |---|---|---|
 | `PORT` | `4747` | HTTP stream port |
 | `ADVERTISE_HOST` | auto LAN IP | host in the URL handed to Roon (override if autodetect is wrong) |
-| `LATENCY` | `0` (off) | Experimental: seconds Roon may stay behind Apple Music (*Follow* mode); set up in silence before the music starts; raised by itself if it causes gaps |
-| `CONTAINER` | auto | Only offer Roon `flac`, `wav` or `ogg`; by default the first one that plays is remembered |
+| `LATENCY` | `0` (off) | Experimental: seconds Roon may stay behind Apple Music (*Follow* mode); under 1 has made Roon drop the stream |
+| `CONTAINER` | auto | Only offer Roon `wav`, `flac` or `ogg`; by default the first one that plays is remembered |
 | `ITUNES_COUNTRY` | `US` | iTunes storefront for the artwork fallback (e.g. `TW`, `JP`) |
-| `POLL_MS` | `700` | Music.app poll interval (ms) |
+| `POLL_MS` | `700` | How often to read Apple Music's state (ms) |
 | `LOG_LEVEL` | `info` | `debug` prints the Roon protocol trace |
+
+---
+
+## Older macOS: use BlackHole
+
+Before macOS 14.2, direct capture isn't available, so a virtual audio device is needed:
+
+```sh
+brew install sox blackhole-2ch    # then reboot
+```
+
+1. Skip `build:tap` and step 3.
+2. In System Settings → Sound → Output, choose **BlackHole 2ch**. The Mac going silent
+   is expected.
+3. In Roon, choose **BlackHole 2ch** as the capture device.
+4. Allow it under Privacy & Security → Microphone, or it may record only silence.
+
+This captures everything the Mac plays, notifications included. Check it with
+`npm run test:audio "BlackHole 2ch" 15`.

@@ -1,5 +1,7 @@
 # mac2roon — 從一句 prompt 到把 Apple Music 無損串進 Roon
 
+> **更新(2026 年 12 月):** 這篇記錄的是最初的版本。現在的 mac2roon 直接擷取 Apple Music,**不再需要 BlackHole**,也可以從 Roon 切換上下首。安裝請看 [INSTALL.zh-TW.md](INSTALL.zh-TW.md)。
+
 > 一個用 Claude Code 完成的實作紀錄:從一句需求,到一個能用、誠實、bit-perfect 的橋接器。
 
 ## 起點:那句 prompt

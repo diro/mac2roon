@@ -1,7 +1,7 @@
 {
   "name": "mac2roon",
   "version": "2.1.0",
-  "description": "Stream all Mac audio (primarily Apple Music) into a Roon zone as a native source, with now-playing metadata and zone selection.",
+  "description": "Play Apple Music from a Mac in a Roon zone, losslessly and without a virtual audio driver, with now-playing details and next/previous.",
   "type": "module",
   "private": true,
   "bin": {
