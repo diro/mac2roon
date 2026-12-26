@@ -5,6 +5,7 @@ import { randomBytes } from "node:crypto";
 import { lanAddress } from "./util.mjs";
 
 // Random per run and only told to Roon, so others on the LAN can't listen in.
+// It is part of the path because Roon may not send a query string back.
 export const accessKey = randomBytes(12).toString("hex");
 
 function int(name, def) {
@@ -71,11 +72,11 @@ export function streamPath() {
 }
 
 export function streamUrl() {
-  return `http://${cfg.advertiseHost}:${cfg.port}${streamPath()}?k=${accessKey}`;
+  return `http://${cfg.advertiseHost}:${cfg.port}/${accessKey}${streamPath()}`;
 }
 
 export function artUrl(token) {
-  return `http://${cfg.advertiseHost}:${cfg.port}/art?v=${token}&k=${accessKey}`;
+  return `http://${cfg.advertiseHost}:${cfg.port}/${accessKey}/art?v=${token}`;
 }
 
 export function streamContentType() {

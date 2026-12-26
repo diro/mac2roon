@@ -1,6 +1,6 @@
 // HTTP server that Roon pulls from:
-//   GET /stream.ogg (or /stream.flac)  -> live, lossless FLAC of captured audio
-//   GET /art?v=<token>                 -> current track artwork (set by roon.mjs)
+//   GET /<key>/stream.ogg (or .flac)   -> live, lossless FLAC of captured audio
+//   GET /<key>/art?v=<token>           -> current track artwork (set by roon.mjs)
 //   GET /health                        -> "ok"
 //
 // Capture is per-connection: each GET spawns an ffmpeg reading the configured
@@ -184,12 +184,13 @@ export function startAudioServer() {
     if (url.pathname === "/health") {
       res.writeHead(200, { "Content-Type": "text/plain" });
       res.end("ok");
-    } else if (url.searchParams.get("k") !== accessKey) {
+    } else if (!url.pathname.startsWith(`/${accessKey}/`)) {
+      log.warn(`refused ${req.method} from ${req.socket.remoteAddress}: missing or old access key`);
       res.writeHead(403, { "Content-Type": "text/plain" });
       res.end("forbidden");
-    } else if (url.pathname === streamPath()) {
+    } else if (url.pathname === `/${accessKey}${streamPath()}`) {
       handleStream(req, res);
-    } else if (url.pathname === "/art") {
+    } else if (url.pathname === `/${accessKey}/art`) {
       handleArt(req, res);
     } else {
       res.writeHead(404, { "Content-Type": "text/plain" });

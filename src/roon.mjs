@@ -252,6 +252,7 @@ async function startStreaming() {
   // SessionBegan callback, so without V.starting a poll tick could fire a
   // second begin_session in the gap.
   if (V.streaming || V.starting) return;
+  if (V.restartTimer) return; // a retry is scheduled; a poll already under way must not jump it
   if (!V.core || !V.currentZone) {
     status("Please configure zone & device", true);
     return;
@@ -262,6 +263,7 @@ async function startStreaming() {
   }
   status("Preparing…");
   V.starting = true;
+  const attempt = V.sessionGen;
   // Safety: if the Core never calls back, don't wedge the guard forever.
   const startGuard = setTimeout(() => {
     if (V.starting) {
@@ -274,6 +276,7 @@ async function startStreaming() {
   // a LosslessSwitcher rate change and restart for bit-perfect.
   V.streamRate = await getDeviceRate(settings.device_name).catch(() => null);
 
+  if (attempt !== V.sessionGen) return clearTimeout(startGuard); // stopped meanwhile
   const sessionGen = ++V.sessionGen;
   V.session = svcAudioInput.begin_session(
     {

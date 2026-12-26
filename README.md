@@ -164,6 +164,7 @@ npm run test:audio "BlackHole 2ch" 15   # capture 15s, prove drop-free lossless 
 - **No now-playing / metadata:** grant Automation for Music.app (Privacy & Security → Automation); under a LaunchAgent you may need to grant from a terminal run.
 - **“Please configure zone / device”:** set both in the extension Settings.
 - **Silent zone:** confirm BlackHole is the system output and something is playing in Apple Music. macOS treats capturing BlackHole as microphone use, so also check Privacy & Security → Microphone.
+- **“Stream ended” right after starting, without “stream opened by”:** Roon could not fetch the stream. Check the macOS firewall allows node, and that the URL in the log is reachable from the Roon Core (else set `ADVERTISE_HOST`).
 - **Always-on mode stays off after Stop:** intended. Pause and play Apple Music, or save the extension settings, to start it again.
 - **“Port … is in use”:** the background service is running. Stop it with `launchctl bootout gui/$(id -u)/com.diro.mac2roon`.
 - **Stream won’t start:** try `CONTAINER=flac npm start`.
