@@ -65,12 +65,16 @@ How to read `probe:tap`:
   something altered them: volume below 100%, EQ, Sound Check, Atmos, a sample-rate
   mismatch, or a lossy track. `silent` means no permission or nothing playing.
 
-If it says `off-grid`, `npm run verify:tap` tells the tap and Music apart: it first
-plays a known quiet noise signal through the tap, then measures Music.
+**The tap itself is bit-perfect** with a stereo output device: `npm run verify:tap`
+plays a known 24-bit signal and compares every sample (100% identical at 44.1 kHz on
+MacBook Pro speakers, macOS process tap on the device's stream). It then measures
+Music, so you can tell the two apart. With a non-stereo output device the helper
+falls back to a 48 kHz mixdown, which is resampled.
 
-The capture runs at the output device's sample rate, so matching each track's rate
-still needs LosslessSwitcher, and the output device must support that rate. On a
-rate or output-device change the stream restarts by itself.
+So what remains is Music: set the output device to the track's rate (Audio MIDI
+Setup or LosslessSwitcher), then restart playback; Music volume 100%; Sound Check,
+Sound Enhancer, EQ and Dolby Atmos off. On a rate or output-device change the
+stream restarts by itself.
 
 ## Why sox (not ffmpeg) for capture
 

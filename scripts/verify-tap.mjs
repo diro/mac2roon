@@ -12,10 +12,9 @@ const helper = process.env.TAP_HELPER || fileURLToPath(new URL("../native/build/
 const tmp = (f) => path.join(os.tmpdir(), `mac2roon-verify.${f}`);
 const SECONDS = 4;
 const VARIANTS = [
-  { name: "mixdown", args: [] },
-  { name: "mixdown, no sub-device", args: ["--no-subdevice"] },
-  { name: "device stream", args: ["--device-stream"] },
-  { name: "device stream, no sub-device", args: ["--device-stream", "--no-subdevice"] },
+  { name: "device stream (default)", args: [] },
+  { name: "device stream, no sub-device", args: ["--no-subdevice"] },
+  { name: "mixdown", args: ["--mixdown"] },
 ];
 
 function music(script) {

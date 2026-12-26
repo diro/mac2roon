@@ -6,7 +6,7 @@
 // For measurements (scripts/verify-tap.mjs):
 //   --pid N          tap one process        --dump FILE   save --probe samples as f32
 //   --play FILE      play stereo f32 straight to the output device, then exit
-//   --device-stream  tap the device's own stream instead of a stereo mixdown
+//   --mixdown        tap a stereo mixdown instead of the device's own stream
 //   --no-subdevice   leave the output device out of the aggregate's device list
 //
 // stdout: WAV audio (or, with --probe, nothing).
@@ -231,7 +231,7 @@ static void writeAll(const uint8_t *p, size_t n) {
 int main(int argc, char **argv) {
   @autoreleasepool {
     NSString *bundleID = @"com.apple.Music";
-    BOOL all = NO, mute = YES, deviceStream = NO, subDevice = YES;
+    BOOL all = NO, mute = YES, deviceStream = YES, subDevice = YES;
     pid_t pid = 0;
     NSString *dump = nil;
     double probe = 0;
@@ -239,7 +239,7 @@ int main(int argc, char **argv) {
       NSString *arg = @(argv[i]);
       if ([arg isEqualToString:@"--all"]) all = YES;
       else if ([arg isEqualToString:@"--no-mute"]) mute = NO;
-      else if ([arg isEqualToString:@"--device-stream"]) deviceStream = YES;
+      else if ([arg isEqualToString:@"--mixdown"]) deviceStream = NO;
       else if ([arg isEqualToString:@"--no-subdevice"]) subDevice = NO;
       else if ([arg isEqualToString:@"--pid"] && i + 1 < argc) pid = atoi(argv[++i]);
       else if ([arg isEqualToString:@"--dump"] && i + 1 < argc) dump = @(argv[++i]);
@@ -279,7 +279,21 @@ int main(int argc, char **argv) {
       quit(1);
     }
 
-    // 1. What to tap.
+    // 1. What to tap. A stereo mixdown always runs at 48 kHz, so macOS resamples
+    //    anything else. Tapping the device's own stream delivers the exact samples
+    //    (measured with scripts/verify-tap.mjs). It carries the device's channel
+    //    count, so surround devices still need the mixdown.
+    if (deviceStream) {
+      NSNumber *first = objectList(output, kAudioDevicePropertyStreams, kAudioObjectPropertyScopeOutput).firstObject;
+      AudioStreamBasicDescription out = {0};
+      AudioObjectPropertyAddress oa = addr(kAudioStreamPropertyVirtualFormat, kAudioObjectPropertyScopeGlobal);
+      UInt32 outSize = sizeof(out);
+      if (first) AudioObjectGetPropertyData(first.unsignedIntValue, &oa, 0, NULL, &outSize, &out);
+      if (out.mChannelsPerFrame != 2) {
+        deviceStream = NO;
+        emit(@{@"event" : @"warning", @"message" : @"the output device is not stereo; using a 48 kHz mixdown, which is not bit-perfect"});
+      }
+    }
     NSArray<NSNumber *> *targets = @[];
     CATapDescription *desc;
     if (all) {
