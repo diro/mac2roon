@@ -5,7 +5,7 @@
 //
 // stdout: WAV audio (or, with --probe, nothing).
 // stderr: one JSON object per line. src/tap.mjs reads these events:
-//   started {rate,channels} | audio | no-audio | dropped {frames}
+//   authorizing | started {rate,channels} | audio | no-audio | dropped {frames}
 //   restart {reason}  -> the format/device/app changed; run the helper again
 //   error {message}   | probe {...}
 #import <CoreAudio/AudioHardwareTapping.h>
@@ -292,6 +292,7 @@ int main(int argc, char **argv) {
 
     // 4. IO callback: copy only, never block. First use shows the permission
     //    prompt, which holds this call until the user answers.
+    emit(@{@"event" : @"authorizing"});
     s = AudioDeviceCreateIOProcIDWithBlock(
         &gProc, gAggregate, io,
         ^(const AudioTimeStamp *now, const AudioBufferList *in, const AudioTimeStamp *inTime,

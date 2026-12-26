@@ -13,7 +13,7 @@ process.env.PORT = "47471";
 process.env.LOG_LEVEL = "error";
 
 const { TAP_DEVICE } = await import("../src/tap.mjs");
-const { pickDefault } = await import("../src/devices.mjs");
+const { parseDevices, pickDefault } = await import("../src/devices.mjs");
 const server = await import("../src/audio-server.mjs");
 const { streamUrl } = await import("../src/config.mjs");
 const has = (cmd) => !spawnSync(cmd, ["-version"]).error;
@@ -22,6 +22,16 @@ test("native core: conversion, grid detection, ring buffer", { skip: !has("cc") 
   const bin = path.join(mkdtempSync(path.join(os.tmpdir(), "m2r-")), "tapcore");
   execFileSync("cc", ["-O2", "-Wall", "-o", bin, here("./tapcore.test.c"), "-lm", "-lpthread"]);
   assert.equal(execFileSync(bin, { encoding: "utf8" }).trim(), "ok");
+});
+
+test("device names, with and without ffmpeg's uid suffix", () => {
+  const list = (names) =>
+    ["AVFoundation video devices:", "[0] FaceTime HD Camera", "AVFoundation audio devices:", ...names]
+      .map((l) => `[AVFoundation indev @ 0x1] ${l}`)
+      .join("\n");
+  const want = [{ index: 1, name: "BlackHole 2ch" }];
+  assert.deepEqual(parseDevices(list(["[1] BlackHole 2ch"])), want);
+  assert.deepEqual(parseDevices(list(["[1] BlackHole 2ch  [uid:BlackHole2ch_UID]"])), want);
 });
 
 test("default device is never a microphone", () => {

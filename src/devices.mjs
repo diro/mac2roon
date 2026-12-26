@@ -26,6 +26,7 @@ export function listAudioDevices() {
 
 // Parse the "AVFoundation audio devices:" block. Lines look like:
 //   [AVFoundation indev @ 0x..] [2] BlackHole 2ch
+// and newer ffmpeg versions append "  [uid:BlackHole2ch_UID]", which sox must not see.
 export function parseDevices(stderr) {
   const lines = stderr.split("\n");
   const out = [];
@@ -40,7 +41,7 @@ export function parseDevices(stderr) {
       continue;
     }
     if (!inAudio) continue;
-    const m = raw.match(/\]\s*\[(\d+)\]\s*(.+?)\s*$/);
+    const m = raw.match(/\]\s*\[(\d+)\]\s*(.+?)\s*(?:\[uid:.*\])?\s*$/);
     if (m) out.push({ index: Number(m[1]), name: m[2] });
   }
   return out;

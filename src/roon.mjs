@@ -444,6 +444,9 @@ async function handleTapEvent(e) {
       await stopStreaming();
       await evaluate(true);
       break;
+    case "authorizing": // blocks here until a first-time prompt is answered
+      status("Preparing… (if the Mac asks to record system audio, allow it)");
+      break;
     case "no-audio":
       // A denied tap is indistinguishable from silence, so only complain when
       // Music says it is playing.
