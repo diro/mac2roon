@@ -33,12 +33,26 @@ export class Latency {
     this.starts = [];
     this.guess = false; // starts holds only our own estimate from "Playing"
     this.reported = false;
+    this.base = null; // the delay this stream settled at
+    this.logged = 0;
     this.low = Infinity; // least we have been ahead during setup
   }
 
   // How far Roon is behind what we have sent, in seconds.
   behind() {
     return this.gate.seconds - (Date.now() / 1000 - Math.min(...this.starts));
+  }
+
+  // The same, or null while it isn't known.
+  current() {
+    return this.ready && this.gate && this.starts.length === SAMPLES ? this.behind() : null;
+  }
+
+  // Delay built up since the stream began. Roon refills its buffer after every
+  // hiccup and never gives the time back; only a new stream does.
+  excess() {
+    const behind = this.current();
+    return behind === null || this.base === null ? 0 : behind - this.base;
   }
 
   // Roon started playing the stream.
@@ -70,7 +84,13 @@ export class Latency {
     if (this.starts.length > SAMPLES) this.starts.shift();
     if (this.ready && !this.reported && this.starts.length === SAMPLES) {
       this.reported = true;
-      log.info(`Roon is ${this.behind().toFixed(1)} s behind Apple Music`);
+      this.base = this.logged = this.behind();
+      log.info(`Roon is ${this.base.toFixed(1)} s behind Apple Music`);
+    }
+    const behind = this.current();
+    if (behind !== null && Math.abs(behind - this.logged) >= 1) {
+      log.info(`Roon is now ${behind.toFixed(1)} s behind Apple Music (was ${this.logged.toFixed(1)})`);
+      this.logged = behind;
     }
     // Falling further behind means Roon ran dry and stood still for a moment.
     if (this.ready && before !== null && this.behind() - before > SLACK) {

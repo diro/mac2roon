@@ -79,7 +79,7 @@ static NSString *T(NSString *en, NSString *zh) { return gChinese ? zh : en; }
 
 // ---- what the user sees ------------------------------------------------------
 
-- (NSString *)zone {
+- (NSString *)zoneName {
   id z = self.state[@"zone"];
   return [z isKindOfClass:NSString.class] ? z : @"Roon";
 }
@@ -88,9 +88,9 @@ static NSString *T(NSString *en, NSString *zh) { return gChinese ? zh : en; }
   if (!self.state) return T(@"mac2roon is not running", @"mac2roon 沒有在執行");
   if (!self.enabled) return T(@"Apple Music plays on this Mac", @"Apple Music 在這台 Mac 播放");
   if ([self.state[@"streaming"] boolValue])
-    return [NSString stringWithFormat:T(@"Playing in %@", @"正在「%@」播放"), self.zone];
+    return [NSString stringWithFormat:T(@"Playing in %@", @"正在「%@」播放"), self.zoneName];
   if ([self.state[@"error"] boolValue]) return [NSString stringWithFormat:@"Roon: %@", self.state[@"status"]];
-  return [NSString stringWithFormat:T(@"Will play in %@", @"播放時會送到「%@」"), self.zone];
+  return [NSString stringWithFormat:T(@"Will play in %@", @"播放時會送到「%@」"), self.zoneName];
 }
 
 - (NSImage *)icon {
@@ -126,9 +126,14 @@ static NSString *T(NSString *en, NSString *zh) { return gChinese ? zh : en; }
   NSMenu *m = [NSMenu new];
   m.autoenablesItems = NO;
   [self add:self.summary action:nil to:m].enabled = NO;
+  id behind = self.state[@"behind"];
+  if (self.enabled && [behind isKindOfClass:NSNumber.class])
+    [self add:[NSString stringWithFormat:T(@"%.1f s behind Apple Music", @"比 Apple Music 慢 %.1f 秒"), [behind doubleValue]]
+        action:nil
+            to:m].enabled = NO;
   [m addItem:NSMenuItem.separatorItem];
   if (self.state) {
-    NSString *to = [NSString stringWithFormat:T(@"Send to %@", @"送到「%@」"), self.zone];
+    NSString *to = [NSString stringWithFormat:T(@"Send to %@", @"送到「%@」"), self.zoneName];
     [self add:to action:@selector(turnOn) to:m].state = self.enabled ? NSControlStateValueOn : NSControlStateValueOff;
     [self add:T(@"Play on This Mac", @"在這台 Mac 播放") action:@selector(turnOff) to:m].state =
         self.enabled ? NSControlStateValueOff : NSControlStateValueOn;

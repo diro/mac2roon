@@ -8,7 +8,7 @@ import RoonApiTransport from "node-roon-api-transport";
 import RoonApiAudioInput from "node-roon-api-audioinput";
 
 import { cfg, streamUrl, artUrl } from "./config.mjs";
-import { makeLogger } from "./util.mjs";
+import { makeLogger, sleep } from "./util.mjs";
 import { listAudioDevices, pickDefault, getDeviceRate } from "./devices.mjs";
 import {
   setCaptureDevice,
@@ -37,6 +37,8 @@ const V = {
   session: null, // { session_id, end_session() }
   sessionId: null,
   streaming: false,
+  resyncing: null, // identity of the resync under way
+  onPlaying: null, // called once when Roon plays the new stream
   enabled: true, // the switch in the Mac's menu bar
   statusText: "",
   statusError: false,
@@ -67,6 +69,8 @@ const V = {
 
 const READ_FAILS_MAX = 5;
 const PLAY_TIMEOUT = 15000;
+const EXCESS_ON_SKIP = 1.5; // s of built-up delay worth a new stream when a song is skipped
+const EXCESS_ON_CHANGE = 4; // … and when one song simply follows another
 
 let settings = {};
 let svcStatus;
@@ -88,6 +92,7 @@ export const control = {
     paired: !!V.core,
     zone: V.currentZone?.display_name ?? null,
     status: V.statusText,
+    behind: V.streaming ? latency.current() : null,
     error: V.statusError,
   }),
   async setEnabled(on) {
@@ -409,7 +414,38 @@ async function onButton(from, message, body) {
   V.lastSkip = Date.now();
   log.info(`${button} pressed (${from} message: ${text})`);
   await music[button]();
+  if (latency.excess() > EXCESS_ON_SKIP && canResync()) return resync("skipped", false);
   await evaluate(); // show the new title without waiting for the next poll
+}
+
+const canResync = () =>
+  !V.resyncing && V.streaming && !V.roonPaused && V.enabled && settings.stream_mode !== "always";
+
+// Get rid of built-up delay with a new stream. Music waits meanwhile, so nothing of
+// the song is lost. With playOut, Roon first finishes the previous song.
+async function resync(why, playOut) {
+  const token = (V.resyncing = {});
+  const session = V.sessionGen;
+  const behind = latency.current();
+  log.info(`${why}: starting a new stream, because Roon has fallen ${behind.toFixed(1)} s behind`);
+  try {
+    if (!(await music.pause())) return;
+    if (playOut) {
+      const wait = behind - (await music.position());
+      const until = Date.now() + Math.min(Math.max(wait, 0), 120) * 1000;
+      while (Date.now() < until && V.sessionGen === session && V.enabled && !V.roonPaused) await sleep(50);
+    }
+    if (V.sessionGen === session && V.enabled && !V.roonPaused) {
+      await stopStreaming();
+      const playing = new Promise((resolve) => (V.onPlaying = resolve));
+      await startStreaming();
+      await Promise.race([playing, sleep(8000)]);
+    }
+  } finally {
+    V.onPlaying = null;
+    if (V.resyncing === token) V.resyncing = null;
+    if (!V.userStopped && !V.roonPaused) await music.resume();
+  }
 }
 
 // Say so when Roon changes which buttons it offers while we play.
@@ -438,6 +474,7 @@ function onPlayMessage(m, b, gen) {
       status("Playing…");
       log.debug("Roon: Playing");
       latency.started();
+      V.onPlaying?.();
       if (V.roonPaused) {
         V.roonPaused = false;
         latency.paused(false);
@@ -679,6 +716,10 @@ async function evaluate(force = false) {
     V.lastTrackId = np.trackId; // set first to avoid a double-trigger next tick
     log.info(`track change -> ${np.title} — ${np.artist}`);
     await updateNowPlaying(np);
+    if (state === "playing" && latency.excess() > EXCESS_ON_CHANGE && canResync()) {
+      resync("next song", true).catch((e) => log.error("resync:", e.message));
+      return;
+    }
     // LosslessSwitcher switches BlackHole's rate shortly after a track starts;
     // check a beat later so a hi-res/CD boundary triggers a bit-perfect restart.
     setTimeout(() => checkRate(), 1300);

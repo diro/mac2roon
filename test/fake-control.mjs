@@ -3,7 +3,7 @@ import http from "node:http";
 import { handleControl } from "../src/control.mjs";
 
 export function fakeControl() {
-  const s = { enabled: true, streaming: true, paired: true, zone: "Living Room", status: "Playing…", error: false };
+  const s = { enabled: true, streaming: true, paired: true, zone: "Living Room", status: "Playing…", error: false, behind: 2.3 };
   return { state: () => s, setEnabled: async (on) => void (s.enabled = s.streaming = on) };
 }
 export function serve(port, control = fakeControl()) {

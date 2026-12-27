@@ -218,6 +218,13 @@ end if`);
   },
   pause: () => tell("pause"),
   playpause: () => tell("playpause"),
+  position: async () => {
+    try {
+      return Number((await osascript('tell application "Music" to get player position')).trim().replace(",", ".")) || 0;
+    } catch {
+      return 0;
+    }
+  },
   next: () => tell("next track"),
   previous: () => tell("previous track"),
 };

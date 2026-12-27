@@ -70,7 +70,9 @@ Music plays on either way, and the choice is remembered. Right-click for the sta
 - **Lossless and gapless.** The stream runs on across songs; only the title changes.
 - **Next and previous** work from Roon and from the player's own buttons (tested with
   a WiiM Ultra). Seeking does not: it is one endless live stream.
-- **About 2–3 s behind Apple Music.** That is Roon's buffer. Skipping songs also takes
+- **About 2–3 s behind Apple Music.** That is Roon's buffer. If hiccups make it grow,
+  mac2roon starts a fresh stream when you skip a song, or between two songs; you then
+  hear a short pause but miss nothing. The menu bar icon shows the current delay. Skipping songs also takes
   as long as Apple Music needs to load the next one.
 - **Stop** in Roon ends the stream, and Roon goes back to its own queue. Press play in
   Apple Music to return.
