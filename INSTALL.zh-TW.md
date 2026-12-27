@@ -102,6 +102,18 @@ npm run build:tap                             # 只有 native/ 有更動時才�
 launchctl kickstart -k gui/$(id -u)/com.diro.mac2roon
 ```
 
+### 選單列開關(選配)
+
+只要 Apple Music 開始播,mac2roon 就會送到 Roon。想自己決定的話,可以加一個選單列圖示:
+
+```sh
+npm run menu:install
+```
+
+- **點一下**切換:喇叭圖示是送到 Roon,筆電圖示是在這台 Mac 播放。
+- **按右鍵**看目前狀態和其他選項。
+- 重新開機後會記住你的選擇。不要的話執行 `npm run menu:uninstall`。
+
 ---
 
 ## 7. Bit-perfect(選配)

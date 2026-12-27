@@ -109,6 +109,18 @@ npm run build:tap                             # only if native/ changed
 launchctl kickstart -k gui/$(id -u)/com.diro.mac2roon
 ```
 
+### Menu bar switch (optional)
+
+mac2roon sends Apple Music to Roon whenever it plays. To choose, add a menu bar icon:
+
+```sh
+npm run menu:install
+```
+
+- **Click** the icon to switch: a speaker means Roon, a laptop means this Mac.
+- **Right-click** it for the state and other commands.
+- The choice is remembered after a restart. Remove the icon with `npm run menu:uninstall`.
+
 ---
 
 ## 7. Bit-perfect (optional)

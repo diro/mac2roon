@@ -55,6 +55,16 @@ The service runs from this folder, so don't move or delete it. After updating wi
 `git pull`, restart it: `launchctl kickstart -k gui/$(id -u)/com.diro.mac2roon`.
 macOS may ask for the permissions again for the service.
 
+### Switch between Roon and the Mac
+
+```sh
+npm run menu:install      # menu bar icon, also at login
+npm run menu:uninstall
+```
+
+Click the icon to send Apple Music to Roon (speaker) or keep it on this Mac (laptop).
+Music plays on either way, and the choice is remembered. Right-click for the state.
+
 ## What to expect
 
 - **Lossless and gapless.** The stream runs on across songs; only the title changes.
